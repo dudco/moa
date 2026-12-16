@@ -2,7 +2,8 @@
 -- 실행: superuser로 1회
 --   psql -d postgres -v ON_ERROR_STOP=1 \
 --        -v owner_pw=… -v app_pw=… -v batch_pw=… -v audit_pw=… [-v dbname=…] -f migrations/0001_roles.sql
--- dbname을 주지 않으면 moa. 서버 배포는 tools/init_server_db.sh 가 이 파일을 부른다.
+-- dbname을 주지 않으면 moa. -v skip_db=1 이면 계정만 만든다(이미 있는 DB에 스키마로 설치할 때).
+-- 서버 배포는 tools/init_server_db.sh 가 이 파일을 부른다.
 -- Docker: docker/db/10-init.sh 가 컨테이너 첫 기동 때 환경변수로 실행한다.
 
 \set ON_ERROR_STOP on
@@ -28,8 +29,11 @@ ALTER ROLE moa_audit SET default_transaction_read_only = on;
 ALTER ROLE moa_app   SET lock_timeout = '3s';
 ALTER ROLE moa_batch SET lock_timeout = '3s';
 
+\if :{?skip_db}
+\else
 CREATE DATABASE :"dbname" OWNER moa_owner ENCODING 'UTF8' TEMPLATE template0;
 
 REVOKE ALL ON DATABASE :"dbname" FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE :"dbname" TO moa_owner;
 GRANT CONNECT ON DATABASE :"dbname" TO moa_app, moa_batch, moa_audit;
+\endif

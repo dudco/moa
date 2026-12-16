@@ -1,5 +1,7 @@
 -- 0002_schema.sql — MOA 스키마: 테이블 10 · 보안 함수 5 · 트리거 8 · RLS 정책 25 · GRANT · 인덱스
 -- 실행: psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f migrations/0002_schema.sql
+--   [-v schema=…] 기본 public. 다른 스키마면 그 스키마가 있어야 하고 moa 계정들의 search_path가 그 스키마여야 한다
+--   (tools/init_server_db.sh 가 준비한다)
 -- 정본: docs/moa_erd.pdf (1쪽 컬럼, 2쪽 A~E 표), docs/moa_spec.xlsx (BusinessRule·Query 시트),
 --       docs/moa_user-scenario.md 4.2~4.4
 --
@@ -13,12 +15,17 @@
 --                               (ADR 2026-12-16-03)
 
 \set ON_ERROR_STOP on
+\if :{?schema}
+\else
+\set schema public
+\endif
 SET client_min_messages = warning;
+SET search_path = :"schema";
 
 BEGIN;
 
-REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO moa_app, moa_batch, moa_audit;
+REVOKE ALL ON SCHEMA :"schema" FROM PUBLIC;
+GRANT USAGE ON SCHEMA :"schema" TO moa_app, moa_batch, moa_audit;
 
 -- ===========================================================================
 -- 1. 테이블
@@ -207,7 +214,7 @@ AS $$ SELECT NULLIF(current_setting('app.user_id', true), '')::bigint $$;
 -- 세션 사용자가 p_min_role 이상인 가계부 id. RLS 정책이 매 질의 사용 (IDX-05)
 -- SECURITY DEFINER: ledger_member 정책이 자기 자신을 다시 조회하는 재귀를 피한다
 CREATE FUNCTION my_ledger_ids(p_min_role text DEFAULT 'VIEWER') RETURNS SETOF bigint
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = :"schema"
 AS $$
     SELECT m.ledger_id
     FROM ledger_member m
@@ -221,7 +228,7 @@ AS $$
 $$;
 
 CREATE FUNCTION is_admin() RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = :"schema"
 AS $$
     SELECT EXISTS (SELECT 1 FROM app_user WHERE user_id = app_uid() AND system_role = 'ADMIN')
 $$;
@@ -229,7 +236,7 @@ $$;
 -- 로그인용 해시 조회 (QRY-02). moa_app은 password_hash 컬럼을 직접 읽을 수 없다
 CREATE FUNCTION auth_password_hash(p_email text)
 RETURNS TABLE (user_id bigint, password_hash text, display_name varchar, system_role varchar)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = :"schema"
 AS $$
     SELECT u.user_id, u.password_hash, u.display_name, u.system_role
     FROM app_user u
@@ -238,7 +245,7 @@ $$;
 
 -- 가계부 + OWNER 구성원 + 자본 계정 '기초 순자산'을 한 번에 (QRY-05)
 CREATE FUNCTION create_ledger(p_name text) RETURNS bigint
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     v_uid       bigint := app_uid();
@@ -261,7 +268,7 @@ $$;
 
 -- trg_account_guard: 2단계 제한, 다른 가계부 상위 금지, INSERT 시 balance 0/NULL 강제, 핵심 컬럼 불변
 CREATE FUNCTION fn_account_guard() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     v_parent account%ROWTYPE;
@@ -299,7 +306,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_account_guard();
 
 -- trg_budget_guard: 예산은 비용 대분류(상위 없음)이면서 같은 가계부 또는 시스템 계정에만
 CREATE FUNCTION fn_budget_guard() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     v_acc account%ROWTYPE;
@@ -346,7 +353,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_ledger_append_only();
 -- 전표 하나의 원장 규칙 검사 (커밋 시 지연 트리거에서 호출)
 --   BR-01 라인 ≥ 2, 차변 합 = 대변 합 / BR-05 유형별 분개 형식 / BR-06 역분개 대칭, 수정 전표 짝
 CREATE FUNCTION fn_entry_check(p_entry_id bigint) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     e        journal_entry%ROWTYPE;
@@ -428,7 +435,7 @@ END
 $$;
 
 CREATE FUNCTION fn_entry_check_trg() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 BEGIN
     PERFORM fn_entry_check(NEW.entry_id);
@@ -450,7 +457,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_entry_check_trg();
 
 -- trg_line_validate: 분개 계정이 같은 가계부(또는 시스템)·활성인지, 자본 계정은 OPENING(과 그 취소)에서만
 CREATE FUNCTION fn_line_validate() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     v_acc   account%ROWTYPE;
@@ -490,7 +497,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_line_validate();
 -- trg_line_post: 지갑 잔액 조건부 UPDATE + 엄격 예산 검사 + 격리 수준 가드
 --   잠금 순서: 라인이 '지갑(account_id 순) → 수익·비용' 순으로 들어오므로 지갑 행 → 예산 행(budget_id 순)
 CREATE FUNCTION fn_line_post() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"schema"
 AS $$
 DECLARE
     v_acc     account%ROWTYPE;
@@ -671,8 +678,8 @@ CREATE POLICY p_rr_delete ON recurring_rule FOR DELETE TO moa_app
 -- 5. GRANT (ERD 2쪽 표 D)
 -- ===========================================================================
 
-REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM PUBLIC;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL TABLES    IN SCHEMA :"schema" FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA :"schema" FROM PUBLIC;
 
 -- moa_app: 최소 권한. 원장은 SELECT·INSERT만, balance·password_hash 컬럼 쓰기/읽기 불가
 GRANT SELECT (user_id, email, display_name, system_role, created_at) ON app_user TO moa_app;
