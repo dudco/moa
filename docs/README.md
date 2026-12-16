@@ -32,3 +32,4 @@
   - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
   - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)
   - [adr/2026-12-16-03-isolation-guard-sqlstate.md](adr/2026-12-16-03-isolation-guard-sqlstate.md) — 트리거 오류 코드 규칙 (채택)
+- 서버 배포 (서버 PostgreSQL, 포트 62149): [plan/2026-12-16-10-server-deploy.md](plan/2026-12-16-10-server-deploy.md)

@@ -37,7 +37,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(
         SessionMiddleware, secret_key=s.secret_key, session_cookie="moa_session",
-        max_age=SESSION_MAX_AGE, same_site="lax", https_only=not s.is_dev,
+        max_age=SESSION_MAX_AGE, same_site="lax", https_only=s.cookie_secure,
     )
 
     @app.middleware("http")

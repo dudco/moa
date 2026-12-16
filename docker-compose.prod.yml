@@ -1,0 +1,19 @@
+# 서버 실행: DB는 서버에 직접 설치한 PostgreSQL을 쓴다 (DB 컨테이너 없음)
+#   1) cp .env.prod.example .env.prod  → 값 수정
+#   2) set -a; . ./.env.prod; set +a; bash tools/init_server_db.sh   (DB 처음 한 번)
+#   3) docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# network_mode: host 라서 컨테이너의 localhost = 서버 자신 (pg_hba 수정 불필요, 포트 매핑 없음)
+name: moa-prod
+
+services:
+  app:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env.prod
+    environment:
+      TZ: Asia/Seoul
+    command: >
+      uv run --no-sync uvicorn src.main:app
+      --host ${MOA_APP_HOST:-0.0.0.0} --port ${MOA_APP_PORT:-62149}
+      --proxy-headers --forwarded-allow-ips=127.0.0.1

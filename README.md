@@ -69,6 +69,17 @@ uv run python -m tests.explain_compare --ledger 1 --markdown
   `docker compose exec -T db psql -U moa_owner -d moa -f - < migrations/0004_tuning.sql`
 - 시연 대본: [docs/plan/2026-12-16-09-demo-scenario.md](docs/plan/2026-12-16-09-demo-scenario.md)
 
+## 서버 배포 (서버의 PostgreSQL 사용)
+
+DB 컨테이너 없이 서버에 설치한 PostgreSQL을 쓴다. 자세한 순서는 [docs/plan/2026-12-16-10-server-deploy.md](docs/plan/2026-12-16-10-server-deploy.md).
+
+```bash
+cp .env.prod.example .env.prod                   # DB 이름(dudco)·비밀번호·키·포트(62149)
+set -a; . ./.env.prod; set +a
+bash tools/init_server_db.sh                     # 계정 + DB + 스키마 + 시연 데이터 (한 번만)
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
 ## 정기 거래 배치
 
 ```bash

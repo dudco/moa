@@ -17,6 +17,7 @@ class Settings:
     secret_key: str
     env: str          # dev | prod
     test_mode: bool   # X-Moa-Fault / X-Moa-Pause 허용
+    cookie_secure: bool = False  # 세션 쿠키 Secure(HTTPS 전용). 기본: prod 켬, dev 끔
 
     @property
     def is_dev(self) -> bool:
@@ -38,4 +39,5 @@ def get_settings() -> Settings:
         secret_key=secret,
         env=env,
         test_mode=os.environ.get("MOA_TEST_MODE", "0") == "1",
+        cookie_secure=os.environ.get("MOA_COOKIE_SECURE", "0" if env == "dev" else "1") == "1",
     )
