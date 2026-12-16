@@ -1,6 +1,7 @@
 # docs
 
 설계 문서 정본: `moa_spec.xlsx`(명세서), `moa_user-scenario.md`(사용자 시나리오), `moa_erd.pdf`(ERD).
+최종 발표 자료: `moa_presentation.pptx` (14~21번 슬라이드에 시연 영상 포함).
 
 | 폴더 | 내용 |
 |---|---|
