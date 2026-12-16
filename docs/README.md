@@ -20,6 +20,8 @@
 
 - 스펙: [spec/2026-12-16-01-implementation-spec.md](spec/2026-12-16-01-implementation-spec.md)
 - 로드맵: [plan/2026-12-16-01-roadmap.md](plan/2026-12-16-01-roadmap.md)
+  - 1단계 DB 스키마: [plan/2026-12-16-02-stage1-db-schema.md](plan/2026-12-16-02-stage1-db-schema.md)
 - ADR
   - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
   - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)
+  - [adr/2026-12-16-03-isolation-guard-sqlstate.md](adr/2026-12-16-03-isolation-guard-sqlstate.md) — 트리거 오류 코드 규칙 (채택)

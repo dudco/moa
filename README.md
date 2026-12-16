@@ -5,12 +5,39 @@
 - 설계 문서: [docs/](docs/) — 명세서 `moa_spec.xlsx`, 시나리오 `moa_user-scenario.md`, ERD `moa_erd.pdf`
 - 구현 스펙·로드맵·결정 기록: [docs/README.md](docs/README.md)
 
-## 개발 환경
+## 실행 (Docker)
 
 ```bash
-uv sync                                       # 의존성 설치 (Python 3.12, .venv 생성)
+cp .env.example .env          # 비밀번호 등 값 확인
+docker compose up -d          # db(PostgreSQL 16) + app(FastAPI, :8000)
+curl localhost:8000/healthz
+```
+
+- DB 볼륨이 비어 있을 때 `docker/db/10-init.sh`가 `migrations/`를 번호 순서대로 적용한다
+  (`0001_roles.sql` superuser → `0002_schema.sql`, `0003_seed.sql` moa_owner).
+- 시드 사용자: `jimin@example.com`(OWNER) · `seojun@example.com`(EDITOR) · `haneul@example.com`(VIEWER)
+  · `minho@example.com`(다른 가계부) · `admin@moa.local`(ADMIN), 비밀번호는 모두 `moa1234!`
+- 처음부터 다시: `docker compose down -v && docker compose up -d`
+- psql: `docker compose exec db psql -U moa_owner -d moa`
+
+## DB 검증
+
+```bash
+# 앱을 거치지 않은 권한·규칙 위반 시도 (전부 거부되어야 함)
+docker compose exec -T db psql -U moa_app -d moa < tests/sql/violations_ledger.sql
+docker compose exec -T db psql -U moa_app -d moa < tests/sql/violations_budget.sql
+```
+
+## 로컬 개발 (Docker 밖에서 앱만)
+
+```bash
+uv sync
 uv run uvicorn src.main:app --reload --port 8000
 uv run pytest
 ```
 
-DB 초기화 절차는 1단계 완료 후 추가합니다.
+## 시드 다시 만들기
+
+```bash
+uv run --with argon2-cffi python tools/gen_seed.py > migrations/0003_seed.sql
+```

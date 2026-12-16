@@ -1,0 +1,53 @@
+# MOA 로컬 실행: docker compose up -d
+#   db   PostgreSQL 16. 볼륨이 비어 있을 때만 migrations/ 를 적용한다 (docker/db/10-init.sh)
+#   app  FastAPI (uvicorn --reload, 소스는 바인드 마운트)
+# DB를 처음부터 다시: docker compose down -v && docker compose up -d
+name: moa
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 를 만들어 주세요 (.env.example 참고)}
+      POSTGRES_DB: postgres
+      MOA_OWNER_PW: ${MOA_OWNER_PW}
+      MOA_APP_PW: ${MOA_APP_PW}
+      MOA_BATCH_PW: ${MOA_BATCH_PW}
+      MOA_AUDIT_PW: ${MOA_AUDIT_PW}
+      MOA_SEED: ${MOA_SEED:-1}
+      TZ: Asia/Seoul
+    ports:
+      - "${MOA_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations:/migrations:ro
+      - ./docker/db/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d moa"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    command: uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      MOA_APP_URL: postgresql://moa_app:${MOA_APP_PW}@db:5432/moa
+      MOA_BATCH_URL: postgresql://moa_batch:${MOA_BATCH_PW}@db:5432/moa
+      MOA_AUDIT_URL: postgresql://moa_audit:${MOA_AUDIT_PW}@db:5432/moa
+      MOA_SECRET_KEY: ${MOA_SECRET_KEY}
+      MOA_ENV: ${MOA_ENV:-dev}
+      MOA_TEST_MODE: ${MOA_TEST_MODE:-0}
+      TZ: Asia/Seoul
+    ports:
+      - "${MOA_APP_PORT:-8000}:8000"
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

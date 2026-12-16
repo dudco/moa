@@ -44,7 +44,10 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 │   ├─ services/        auth · ledger · account · ledger_rules · journal · budget · report · recurring · admin
 │   ├─ jobs/recurring.py   cron 배치 진입점 (FUNC-32)
 │   ├─ pages.py, templates/, static/   Jinja2 화면 (ADR 2026-12-16-01)
-├─ tests/               pytest, run_concurrent.py, violations_*.sql, explain_list.sql
+├─ tests/               pytest, run_concurrent.py, sql/violations_*.sql, explain_list.sql
+├─ tools/gen_seed.py    0003_seed.sql 생성기 (결정적)
+├─ docker/db/10-init.sh DB 컨테이너 첫 기동 때 migrations 적용
+├─ docker-compose.yml, Dockerfile   db(PostgreSQL 16) + app(FastAPI)
 ├─ pyproject.toml, uv.lock, .python-version   uv로 의존성 관리 (ADR 2026-12-16-02)
 ├─ .env.example, README.md
 ```
@@ -97,9 +100,9 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 | 항목 | 상태 | 처리 계획 |
 |---|---|---|
 | 프론트엔드 스택 | 결정됨: FastAPI + Jinja2 | ADR 2026-12-16-01 |
-| 격리 가드의 SQLSTATE 코드 | 미정 | schema.sql 작성 시 사용자 정의 코드(예: `P0001` + 메시지 접두사 또는 `MOA01`) 중 택1, ADR로 기록 |
+| 격리 가드의 SQLSTATE 코드 | 결정됨: `55000` + 제약 이름 `isolation_guard` | ADR 2026-12-16-03 |
 | 코드 저장 위치(git) | 결정됨 | `~/Desktop/study/moa` 로컬 git |
-| 개발 PostgreSQL | 미정 | Mac 로컬(Homebrew/Postgres.app) 또는 Docker `postgres:16` |
+| 개발 PostgreSQL | 결정됨: docker compose `postgres:16` | 사용자 결정 2026-12-16 |
 
 ## 8. 완료 기준
 
