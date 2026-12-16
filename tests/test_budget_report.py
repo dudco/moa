@@ -78,7 +78,8 @@ def test_budget_set_copy_status(fresh_ledger, app):
     _post(L, expense(L.card, (12, 46000)))
     rows = {x["account"]: x for x in L.viewer.get(L.url("/budgets/2026-11-01")).json()}
     assert rows["식비"] == {"budget_id": bid, "account_id": 1, "account": "식비", "budget": 50000, "spent": 46000,
-                          "remaining": 4000, "used_pct": 92.0, "is_strict": False, "status": "WARN"}
+                          "remaining": 4000, "used_pct": 92.0, "is_strict": False, "alert_ratio": 0.9,
+                          "status": "WARN"}
     assert rows["월 전체"]["spent"] == 46000 and rows["월 전체"]["status"] == "OK"
     assert rows["문화·여가"]["is_strict"] is True
 

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% set nav = "entries" %}
+{% block title %}전표 #{{ entry_id }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>전표 #{{ entry_id }}</h1>
+  <div class="actions" id="actions"></div>
+</div>
+<div id="notice"></div>
+<div class="grid cols-2">
+  <section class="card">
+    <h2>내용</h2>
+    <table id="info"></table>
+  </section>
+  <section class="card">
+    <h2>분개</h2>
+    <table class="lines">
+      <thead><tr><th>#</th><th>계정</th><th class="num">차변</th><th class="num">대변</th></tr></thead>
+      <tbody id="lines"></tbody>
+      <tfoot><tr><td></td><td>합계</td><td class="num" id="dr"></td><td class="num" id="cr"></td></tr></tfoot>
+    </table>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, L, esc, won, KIND } = MOA;
+const entryId = {{ entry_id }};
+const canWrite = {{ ledger.can_write | tojson }};
+const link = (id) => `<a href="/ledgers/${MOA.ledgerId}/entries/${id}">#${id}</a>`;
+
+async function load() {
+  let e;
+  try { e = await api("GET", L(`/entries/${entryId}`)); }
+  catch (err) { document.getElementById("notice").innerHTML = `<div class="alert">${esc(err.message)}</div>`; return; }
+  const rows = [
+    ["날짜", e.entry_date], ["유형", KIND[e.kind]], ["가맹점", esc(e.merchant || "-")], ["메모", esc(e.description || "-")],
+    ["작성", esc(e.created_by)], ["태그", e.tags.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || "-"],
+  ];
+  if (e.reverses_entry_id) rows.push(["취소 대상", link(e.reverses_entry_id)]);
+  if (e.amends_entry_id) rows.push(["수정 전 전표", link(e.amends_entry_id)]);
+  document.getElementById("info").innerHTML = rows.map(([k, v]) => `<tr><th style="width:110px">${k}</th><td>${v}</td></tr>`).join("");
+  document.getElementById("lines").innerHTML = e.lines.map((l) => `
+    <tr><td>${l.line_no}</td><td>${esc(l.account)}</td>
+    <td class="num">${l.debit ? won(l.debit) : ""}</td><td class="num">${l.credit ? won(l.credit) : ""}</td></tr>`).join("");
+  document.getElementById("dr").textContent = won(e.lines.reduce((s, l) => s + l.debit, 0));
+  document.getElementById("cr").textContent = won(e.lines.reduce((s, l) => s + l.credit, 0));
+
+  const notice = document.getElementById("notice");
+  notice.innerHTML = "";
+  if (e.reversed_by) {
+    notice.innerHTML = `<div class="alert">${e.amended_by
+      ? `수정됨 → ${link(e.amended_by)} (역분개 ${link(e.reversed_by)})`
+      : `취소됨 (역분개 ${link(e.reversed_by)})`}</div>`;
+  }
+  const editable = canWrite && !e.reversed_by && ["EXPENSE", "INCOME", "TRANSFER"].includes(e.kind);
+  const actions = document.getElementById("actions");
+  actions.innerHTML = editable ? `<button id="amend">수정</button> <button class="danger" id="cancel">취소</button>` : "";
+  if (!editable) return;
+
+  document.getElementById("cancel").onclick = async () => {
+    if (!confirm(`전표 #${entryId}를 취소할까요? 원 전표는 남고 차변·대변을 뒤집은 역분개 전표가 추가됩니다.`)) return;
+    try {
+      const r = await api("POST", L(`/entries/${entryId}/cancel`), undefined, { "Idempotency-Key": crypto.randomUUID() });
+      MOA.toast(`역분개 #${r.reversal_entry_id} 저장 · ` + r.balances.map((b) => `${b.name} ${won(b.balance)}원`).join(" · "));
+    } catch (err) { MOA.showError(err); }
+    load();
+  };
+  document.getElementById("amend").onclick = () => {
+    const wallets = e.lines.filter((l) => ["ASSET", "LIABILITY"].includes(l.account_type));
+    const cats = e.lines.filter((l) => ["EXPENSE", "REVENUE"].includes(l.account_type));
+    const initial = { kind: e.kind, entry_date: e.entry_date, merchant: e.merchant, description: e.description, tags: e.tags };
+    if (e.kind === "TRANSFER") {
+      initial.wallet_id = wallets.find((l) => l.credit)?.account_id;
+      initial.to_wallet_id = wallets.find((l) => l.debit)?.account_id;
+      initial.amount = wallets[0]?.debit || wallets[0]?.credit;
+    } else {
+      initial.wallet_id = wallets[0]?.account_id;
+      initial.splits = cats.map((l) => ({ account_id: l.account_id, amount: l.debit || l.credit }));
+    }
+    MOA.openEntryModal({
+      amendOf: entryId, initial,
+      onSaved: (r) => { location.href = `/ledgers/${MOA.ledgerId}/entries/${r.new_entry_id}`; },
+    }).then(() => {});
+  };
+}
+// 다른 사람이 먼저 고쳤다면(409) 오류 토스트 뒤 최신 내용을 다시 불러온다
+window.addEventListener("focus", () => load());
+load();
+</script>
+{% endblock %}

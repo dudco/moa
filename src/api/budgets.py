@@ -29,6 +29,7 @@ class BudgetRow(BaseModel):
     remaining: int
     used_pct: float | None
     is_strict: bool
+    alert_ratio: float
     status: str                     # OK | WARN | OVER
 
 

@@ -11,6 +11,7 @@
 cp .env.example .env          # 비밀번호 등 값 확인
 docker compose up -d          # db(PostgreSQL 16) + app(FastAPI, :8000)
 curl localhost:8000/healthz
+# 화면: 브라우저에서 http://localhost:8000/ (시드 사용자로 로그인)
 ```
 
 - DB 볼륨이 비어 있을 때 `docker/db/10-init.sh`가 `migrations/`를 번호 순서대로 적용한다

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% set nav = "entries" %}
+{% block title %}거래{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>거래</h1>
+  {% if ledger.can_write %}<div class="actions"><button class="primary" id="new-btn">+ 전표 입력</button></div>{% endif %}
+</div>
+<form class="card filters" id="filters">
+  <div class="field"><label>시작</label><input type="date" name="from"></div>
+  <div class="field"><label>끝</label><input type="date" name="to"></div>
+  <div class="field"><label>유형</label><select name="kind"><option value="">전체</option>
+    <option value="EXPENSE">지출</option><option value="INCOME">수입</option><option value="TRANSFER">이체</option><option value="OPENING">기초 잔액</option></select></div>
+  <div class="field"><label>계정</label><select name="account"><option value="">전체</option></select></div>
+  <div class="field"><label>최소 금액</label><input type="number" name="min" min="0" style="width:110px"></div>
+  <div class="field"><label>최대 금액</label><input type="number" name="max" min="0" style="width:110px"></div>
+  <div class="field"><label>키워드</label><input name="q" maxlength="50" placeholder="가맹점·메모"></div>
+  <div class="field"><label>태그</label><input name="tag" maxlength="20" style="width:100px"></div>
+  <div class="field"><label>정렬</label><select name="sort">
+    <option value="date_desc">날짜 ↓</option><option value="date_asc">날짜 ↑</option>
+    <option value="amount_desc">금액 ↓</option><option value="amount_asc">금액 ↑</option></select></div>
+  <div class="field"><label>개수</label><select name="size"><option>20</option><option>50</option><option>100</option></select></div>
+  <div class="field"><button class="primary" type="submit">검색</button></div>
+</form>
+<section class="card" style="margin-top:16px">
+  <table>
+    <thead><tr><th>번호</th><th>날짜</th><th>유형</th><th>가맹점·메모</th><th>차변</th><th>대변</th><th class="num">금액</th><th>작성</th></tr></thead>
+    <tbody id="rows"></tbody>
+    <tfoot><tr><td colspan="8" id="summary"></td></tr></tfoot>
+  </table>
+  <div class="pager" id="pager"></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, L, esc, won, KIND } = MOA;
+const form = document.getElementById("filters");
+const FIELDS = ["from", "to", "kind", "account", "min", "max", "q", "tag", "sort", "size"];
+
+function defaults() {
+  const t = MOA.today();
+  return { from: t.slice(0, 8) + "01", to: t, sort: "date_desc", size: "20" };
+}
+function readQuery() {
+  const p = new URLSearchParams(location.search), d = defaults();
+  const out = {};
+  FIELDS.forEach((k) => { out[k] = p.get(k) ?? d[k] ?? ""; });
+  out.page = Number(p.get("page") || 1);
+  return out;
+}
+function fillForm(q) { FIELDS.forEach((k) => { if (form.elements[k]) form.elements[k].value = q[k]; }); }
+
+async function search(q) {
+  const params = new URLSearchParams();
+  FIELDS.forEach((k) => { if (q[k] !== "" && q[k] != null) params.set(k, q[k]); });
+  params.set("page", q.page);
+  history.replaceState(null, "", "?" + params.toString());     // 새로 고침·공유가 되도록 주소에 남김
+  try {
+    const r = await api("GET", L("/entries?" + params.toString()));
+    document.getElementById("rows").innerHTML = r.items.map((x) => `
+      <tr class="clickable" onclick="location.href='/ledgers/${MOA.ledgerId}/entries/${x.entry_id}'">
+        <td><a href="/ledgers/${MOA.ledgerId}/entries/${x.entry_id}">#${x.entry_id}</a></td><td>${x.entry_date}</td><td>${KIND[x.kind]}</td>
+        <td>${esc(x.merchant || "")} <span class="muted small">${esc(x.description || "")}</span></td>
+        <td class="small">${esc(x.debit_accounts || "")}</td><td class="small">${esc(x.credit_accounts || "")}</td>
+        <td class="num">${won(x.amount)}</td><td class="small muted">${esc(x.created_by)}</td></tr>`).join("")
+      || `<tr><td colspan="8" class="muted">조건에 맞는 전표가 없습니다.</td></tr>`;
+    document.getElementById("summary").textContent =
+      `${won(r.total_count)}건 · 합계 ${won(r.total_amount)}원 · ${r.pages ? r.page : 0}/${r.pages} 페이지`;
+    const pager = document.getElementById("pager");
+    pager.innerHTML = `<button ${r.page <= 1 ? "disabled" : ""} data-p="${r.page - 1}">이전</button>
+      <span class="muted small">${r.page} / ${Math.max(r.pages, 1)}</span>
+      <button ${r.page >= r.pages ? "disabled" : ""} data-p="${r.page + 1}">다음</button>`;
+    pager.querySelectorAll("button").forEach((b) => (b.onclick = () => search({ ...q, page: Number(b.dataset.p) })));
+  } catch (err) { MOA.showError(err); }
+}
+
+async function init() {
+  // 계정 필터: 지갑 + 비용·수익 트리 (대분류를 고르면 소분류 포함)
+  const acc = await MOA.loadAccounts();
+  const sel = form.elements.account;
+  sel.innerHTML += `<optgroup label="지갑">${acc.walletsAll.map((w) => `<option value="${w.account_id}">${esc(w.name)}</option>`).join("")}</optgroup>`;
+  for (const [label, tree] of [["비용", acc.EXPENSE], ["수익", acc.REVENUE]]) {
+    sel.innerHTML += `<optgroup label="${label}">` + tree.map((t) =>
+      `<option value="${t.account_id}">${esc(t.name)} (전체)</option>` +
+      t.children.map((c) => `<option value="${c.account_id}">　${esc(c.name)}</option>`).join("")).join("") + "</optgroup>";
+  }
+  const q = readQuery();
+  fillForm(q);
+  search(q);
+}
+form.onsubmit = (e) => {
+  e.preventDefault();
+  const q = Object.fromEntries(new FormData(form));
+  q.page = 1;
+  search(q);
+};
+const nb = document.getElementById("new-btn");
+if (nb) nb.onclick = () => MOA.openEntryModal({ onSaved: () => search(readQuery()) });
+init().catch((e) => MOA.showError(e));
+</script>
+{% endblock %}

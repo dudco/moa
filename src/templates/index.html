@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set nav = "home" %}
+{% block title %}내 가계부{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>내 가계부</h1>
+  <div class="actions"><button class="primary" id="new-btn">+ 새 가계부</button></div>
+</div>
+<form id="new-form" class="card hidden" style="margin-bottom:16px">
+  <div class="row">
+    <div class="field"><label>가계부 이름</label><input name="name" maxlength="40" required placeholder="예: 우리집 가계부"></div>
+    <div><button class="primary" type="submit">만들기</button></div>
+  </div>
+  <div class="form-error" id="new-err"></div>
+</form>
+<div class="grid cols-3" id="list"><p class="muted">불러오는 중…</p></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, esc, ROLE } = MOA;
+async function load() {
+  const list = await api("GET", "/api/ledgers");
+  document.getElementById("list").innerHTML = list.length ? list.map((l) => `
+    <a class="card ledger-card" href="/ledgers/${l.ledger_id}">
+      <h2>${esc(l.name)}</h2>
+      <div><span class="badge ${l.role}">${ROLE[l.role]}</span> <span class="muted small">구성원 ${l.member_count}명</span></div>
+      <div class="muted small" style="margin-top:8px">마지막 전표 ${l.last_entry_date || "없음"}</div>
+    </a>`).join("") : `<p class="muted">아직 가계부가 없습니다. [+ 새 가계부]로 만들어 보세요.</p>`;
+}
+document.getElementById("new-btn").onclick = () => document.getElementById("new-form").classList.toggle("hidden");
+document.getElementById("new-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("POST", "/api/ledgers", { name: new FormData(e.target).get("name") });
+    location.href = `/ledgers/${r.ledger_id}/settings`;
+  } catch (err) { MOA.showError(err, document.getElementById("new-err")); }
+};
+load().catch((e) => MOA.showError(e));
+</script>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}오류{% endblock %}
+{% block content %}
+<div class="card auth">
+  <h1>{{ status }}</h1>
+  <p>{{ message }}</p>
+  <p><a href="/">내 가계부로</a></p>
+</div>
+{% endblock %}

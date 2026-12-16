@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}가입{% endblock %}
+{% block content %}
+<div class="card auth">
+  <h1>가입</h1>
+  <form id="f">
+    <div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="username" required autofocus></div>
+    <div class="field"><label for="name">이름</label><input id="name" name="display_name" maxlength="30" required></div>
+    <div class="field"><label for="password">비밀번호 (8자 이상)</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+    <div class="form-error" id="err"></div>
+    <button class="primary" type="submit" style="width:100%">가입하기</button>
+  </form>
+  <p class="small muted">이미 계정이 있으면 <a href="/signin">로그인</a></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    await MOA.api("POST", "/api/auth/signup", f);
+    await MOA.api("POST", "/api/auth/signin", { email: f.email, password: f.password });
+    location.href = "/";
+  } catch (err) { MOA.showError(err, document.getElementById("err")); }
+};
+</script>
+{% endblock %}

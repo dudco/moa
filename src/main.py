@@ -8,9 +8,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db
+from . import db, pages
 from .api import accounts, admin, auth, budgets, entries, ledgers
 from .config import get_settings
 from .errors import AppError, ValidationFailed
@@ -49,6 +50,8 @@ def create_app() -> FastAPI:
             return error_response(415, "UNSUPPORTED_MEDIA_TYPE", "JSON 본문(application/json)만 받습니다")
         return await call_next(request)
 
+    app.add_exception_handler(pages.LoginRequired, pages.login_redirect)
+    app.add_exception_handler(pages.PageError, pages.page_error)
     app.add_exception_handler(AppError, translate_error)
     app.add_exception_handler(RequestValidationError, translate_error)
     app.add_exception_handler(Exception, translate_error)
@@ -60,6 +63,8 @@ def create_app() -> FastAPI:
     app.include_router(budgets.router)
     app.include_router(admin.ledger_router)
     app.include_router(admin.router)
+    app.include_router(pages.router)
+    app.mount("/static", StaticFiles(directory=pages.BASE / "static"), name="static")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

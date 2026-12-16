@@ -25,7 +25,7 @@ SELECT b.budget_id, b.account_id,
        COALESCE(s.spent, 0)                                     AS spent,
        b.amount - COALESCE(s.spent, 0)                          AS remaining,
        ROUND(100.0 * COALESCE(s.spent, 0) / NULLIF(b.amount, 0), 1) AS used_pct,
-       b.is_strict,
+       b.is_strict, b.alert_ratio,
        CASE WHEN COALESCE(s.spent, 0) > b.amount                 THEN 'OVER'
             WHEN COALESCE(s.spent, 0) >= b.amount * b.alert_ratio THEN 'WARN'
             ELSE 'OK' END                                       AS status
@@ -97,5 +97,5 @@ def get_budget_status(cur: psycopg.Cursor, ledger_id: int, month: date) -> list[
     return [{"budget_id": r["budget_id"], "account_id": r["account_id"], "account": r["account_name"],
              "budget": r["budget_amount"], "spent": int(r["spent"]), "remaining": int(r["remaining"]),
              "used_pct": float(r["used_pct"]) if r["used_pct"] is not None else None,
-             "is_strict": r["is_strict"], "status": r["status"]}
+             "is_strict": r["is_strict"], "alert_ratio": float(r["alert_ratio"]), "status": r["status"]}
             for r in budget_status(cur, ledger_id, month)]

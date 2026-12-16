@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% set nav = "admin" %}
+{% block title %}관리자{% endblock %}
+{% block content %}
+<div class="page-head"><h1>관리자</h1></div>
+<div class="tabs">
+  <button data-tab="accounts" class="active">시스템 계정</button>
+  <button data-tab="recurring">정기 거래 지금 실행</button>
+  <button data-tab="integrity">정합성 점검</button>
+</div>
+
+<section data-panel="accounts" class="stack">
+  <form class="card" id="sys-form">
+    <h3>시스템 계정 추가 (모든 가계부에 기본으로 보임)</h3>
+    <div class="row">
+      <div class="field"><label>유형</label><select name="account_type"><option value="EXPENSE">비용</option><option value="REVENUE">수익</option></select></div>
+      <div class="field"><label>상위 계정</label><select name="parent_id"></select></div>
+      <div class="field"><label>이름</label><input name="name" maxlength="30" required></div>
+      <div><button class="primary" type="submit">추가</button></div>
+    </div>
+    <div class="form-error"></div>
+  </form>
+  <p class="muted small">계정 트리는 가계부의 설정 › 계정과목에서 확인할 수 있습니다.</p>
+</section>
+
+<section data-panel="recurring" class="stack hidden">
+  <form class="card" id="run-form">
+    <h3>정기 거래 실행 (cron 배치와 같은 함수, moa_batch 계정)</h3>
+    <div class="row">
+      <div class="field"><label>기준일</label><input type="date" name="date" required></div>
+      <div><button class="primary" type="submit">지금 실행</button></div>
+    </div>
+  </form>
+  <div class="card hidden" id="run-result"></div>
+</section>
+
+<section data-panel="integrity" class="stack hidden">
+  <div class="card"><button class="primary" id="check">점검 실행</button>
+    <span class="muted small">moa_audit 계정 · 한 스냅샷에서 잔액 대조 · 불균형 전표 · 시산표 (자동 보정 없음)</span></div>
+  <div class="grid cols-3" id="cards"></div>
+  <div class="card hidden" id="detail"></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, esc, won } = MOA;
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== b.dataset.tab));
+}));
+const sys = document.getElementById("sys-form");
+const SYS_TOPS = { EXPENSE: [], REVENUE: [] };
+async function loadTops() {
+  // 시스템 대분류는 아무 가계부 없이도 보인다: 첫 가계부의 트리에서 시스템 계정만 고른다
+  const ledgers = await api("GET", "/api/ledgers");
+  if (!ledgers.length) return;
+  for (const t of ["EXPENSE", "REVENUE"]) {
+    SYS_TOPS[t] = (await api("GET", `/api/ledgers/${ledgers[0].ledger_id}/accounts?type=${t}`)).filter((x) => x.is_system);
+  }
+}
+function fillTops() {
+  sys.elements.parent_id.innerHTML = `<option value="">(대분류로 추가)</option>` +
+    SYS_TOPS[sys.elements.account_type.value].map((t) => `<option value="${t.account_id}">${esc(t.name)}</option>`).join("");
+}
+sys.elements.account_type.onchange = fillTops;
+loadTops().then(fillTops).catch(() => fillTops());
+sys.onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(sys), err = sys.querySelector(".form-error");
+  err.textContent = "";
+  try {
+    const r = await api("POST", "/api/admin/accounts", { name: f.get("name"), account_type: f.get("account_type"),
+      parent_id: f.get("parent_id") ? Number(f.get("parent_id")) : null });
+    MOA.toast(`시스템 계정 #${r.account_id} 추가`);
+    sys.reset(); fillTops();
+  } catch (ex) { MOA.showError(ex, err); }
+};
+
+const run = document.getElementById("run-form");
+run.elements.date.value = MOA.today();
+run.onsubmit = async (e) => {
+  e.preventDefault();
+  const box = document.getElementById("run-result");
+  try {
+    const r = await api("POST", `/api/admin/recurring/run?date=${run.elements.date.value}`);
+    box.classList.remove("hidden");
+    box.innerHTML = `<h3>${r.run_date}: 생성 ${r.created} · 건너뜀 ${r.skipped} · 실패 ${r.failed}</h3>
+      <ul>${r.entries.map((x) => `<li>규칙 ${x.rule} ${esc(x.description || "")} → 전표 #${x.entry_id} (${x.date})</li>`).join("")}
+      ${r.failures.map((x) => `<li style="color:var(--over)">규칙 ${x.rule} 실패: ${esc(x.message)}</li>`).join("")}</ul>`;
+  } catch (ex) { MOA.showError(ex); }
+};
+
+document.getElementById("check").onclick = async () => {
+  let r;
+  try { r = await api("GET", "/api/admin/integrity"); } catch (ex) { return MOA.showError(ex); }
+  const totalDiff = r.trial_balance.filter((t) => t.type === "합계").reduce((s, t) => s + Math.abs(t.diff), 0);
+  const card = (ok, title, sub) => `<div class="card"><div class="alert ${ok ? "ok" : ""}" style="margin:0"><b>${title}</b><div class="small">${sub}</div></div></div>`;
+  document.getElementById("cards").innerHTML =
+    card(!r.balance_mismatches.length, r.balance_mismatches.length ? `잔액 불일치 ${r.balance_mismatches.length}건` : "잔액 불일치 없음", "account.balance ↔ 원장 합계") +
+    card(!r.unbalanced_entries.length, r.unbalanced_entries.length ? `불균형 전표 ${r.unbalanced_entries.length}건` : "불균형 전표 없음", "차변 ≠ 대변 또는 라인 2개 미만") +
+    card(totalDiff === 0, `시산표 차이 ${won(totalDiff)}`, "차변 총계 = 대변 총계");
+  const d = document.getElementById("detail");
+  d.classList.remove("hidden");
+  d.innerHTML = (r.balance_mismatches.length ? `<h3>잔액 불일치</h3><table><thead><tr><th>가계부</th><th>지갑</th><th class="num">저장</th><th class="num">원장</th><th class="num">차이</th></tr></thead><tbody>` +
+      r.balance_mismatches.map((m) => `<tr><td>${m.ledger_id}</td><td>${esc(m.name)}</td><td class="num">${won(m.stored)}</td><td class="num">${won(m.ledger_sum)}</td><td class="num">${m.diff > 0 ? "+" : ""}${won(m.diff)}</td></tr>`).join("") + "</tbody></table>" : "") +
+    `<h3 style="margin-top:12px">시산표</h3><table><thead><tr><th>가계부</th><th>유형</th><th class="num">차변</th><th class="num">대변</th><th class="num">차이</th></tr></thead><tbody>` +
+    r.trial_balance.map((t) => `<tr${t.type === "합계" ? ' style="font-weight:700"' : ""}><td>${esc(t.ledger)}</td><td>${esc(t.type)}</td><td class="num">${won(t.debit_total)}</td><td class="num">${won(t.credit_total)}</td><td class="num">${won(t.diff)}</td></tr>`).join("") + "</tbody></table>";
+};
+</script>
+{% endblock %}

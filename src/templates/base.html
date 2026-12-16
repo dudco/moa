@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}MOA{% endblock %} · MOA 가계부</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%232f6fe4%22/%3E%3Ctext x=%2216%22 y=%2222%22 font-size=%2216%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22sans-serif%22%3EM%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body{% if ledger %} data-ledger-id="{{ ledger.id }}" data-role="{{ ledger.role }}"{% endif %}>
+  <header class="topbar">
+    <div class="inner">
+      <a class="brand" href="/">MOA</a>
+      {% if user %}
+      <nav class="nav">
+        <a href="/" class="{{ 'active' if nav == 'home' }}">내 가계부</a>
+        {% if ledger %}
+        <a href="/ledgers/{{ ledger.id }}" class="{{ 'active' if nav == 'ledger' }}">홈</a>
+        <a href="/ledgers/{{ ledger.id }}/entries" class="{{ 'active' if nav == 'entries' }}">거래</a>
+        <a href="/ledgers/{{ ledger.id }}/budgets" class="{{ 'active' if nav == 'budgets' }}">예산</a>
+        <a href="/ledgers/{{ ledger.id }}/report" class="{{ 'active' if nav == 'report' }}">보고서</a>
+        <a href="/ledgers/{{ ledger.id }}/settings" class="{{ 'active' if nav == 'settings' }}">설정</a>
+        {% endif %}
+        {% if user.is_admin %}<a href="/admin" class="{{ 'active' if nav == 'admin' }}">관리자</a>{% endif %}
+      </nav>
+      <div class="who">
+        {% if ledger %}<span title="{{ ledger.name }}">{{ ledger.name }}</span> <span class="badge {{ ledger.role }}">{{ ROLE_LABEL[ledger.role] }}</span>{% endif %}
+        <span>{{ user.display_name }}</span>
+        <button class="link" onclick="MOA.signout()">로그아웃</button>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <div id="toasts"></div>
+  <script src="/static/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% set nav = "report" %}
+{% block title %}보고서 {{ month }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="btn" id="prev">◀</a>
+  <h1>보고서 {{ month }}</h1>
+  <a class="btn" id="next">▶</a>
+  <span class="muted small">다섯 표는 같은 시점(한 스냅샷)의 데이터입니다</span>
+</div>
+<div class="grid cols-2">
+  <section class="card"><h2>월별 손익 (최근 6개월)</h2><canvas id="pnl" height="220"></canvas></section>
+  <section class="card"><h2>비용 비중</h2><canvas id="donut" height="220"></canvas></section>
+</div>
+<div class="grid cols-2" style="margin-top:16px">
+  <section class="card"><h2>비용 대분류 순위 · 전월 대비</h2>
+    <table><thead><tr><th>순위</th><th>분류</th><th class="num">건수</th><th class="num">금액</th><th class="num">비중</th><th class="num">전월 대비</th></tr></thead>
+    <tbody id="breakdown"></tbody></table></section>
+  <section class="card"><h2>구성원별 지출</h2><canvas id="members" height="200"></canvas></section>
+</div>
+<div class="grid cols-2" style="margin-top:16px">
+  <section class="card"><h2>태그별 지출 (최근 6개월)</h2>
+    <table><thead><tr><th>태그</th><th class="num">건수</th><th class="num">금액</th><th>기간</th></tr></thead><tbody id="tags"></tbody></table></section>
+  <section class="card"><h2>재무상태 <span class="small muted" id="as-of"></span></h2>
+    <table><tbody id="sheet"></tbody></table></section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script>
+const { api, L, esc, won } = MOA;
+const ym = {{ month | tojson }};
+const base = `/ledgers/${MOA.ledgerId}/report?month=`;
+document.getElementById("prev").href = base + MOA.addMonth(ym, -1);
+document.getElementById("next").href = base + MOA.addMonth(ym, 1);
+const COLORS = ["#2f6fed", "#1f9d55", "#d99a00", "#d64545", "#7b4fd6", "#0f9fb5", "#e0702b", "#6b7380", "#b5487d"];
+const wonTick = (v) => won(v);
+
+async function load() {
+  let r;
+  try { r = await api("GET", L(`/report?month=${ym}-01`)); } catch (err) { return MOA.showError(err); }
+  new Chart(document.getElementById("pnl"), {
+    data: { labels: r.pnl_trend.map((x) => x.month), datasets: [
+      { type: "line", label: "수익", data: r.pnl_trend.map((x) => x.revenue), borderColor: COLORS[0], backgroundColor: COLORS[0] },
+      { type: "line", label: "비용", data: r.pnl_trend.map((x) => x.expense), borderColor: COLORS[3], backgroundColor: COLORS[3] },
+      { type: "bar", label: "순이익", data: r.pnl_trend.map((x) => x.net_income), backgroundColor: "rgba(31,157,85,.35)" },
+      { type: "line", label: "월 예산", data: r.pnl_trend.map((x) => x.total_budget), borderColor: COLORS[7], borderDash: [4, 4], pointRadius: 0 },
+    ] },
+    options: { scales: { y: { ticks: { callback: wonTick } } },
+               plugins: { tooltip: { callbacks: { afterBody: (items) => {
+                 const x = r.pnl_trend[items[0].dataIndex];
+                 return x.saving_rate_pct == null ? "" : `저축률 ${x.saving_rate_pct}%`; } } } } },
+  });
+  new Chart(document.getElementById("donut"), {
+    type: "doughnut",
+    data: { labels: r.expense_breakdown.map((x) => x.account),
+            datasets: [{ data: r.expense_breakdown.map((x) => x.amount), backgroundColor: COLORS }] },
+    options: { plugins: { legend: { position: "right" } } },
+  });
+  new Chart(document.getElementById("members"), {
+    type: "bar",
+    data: { labels: r.members.map((m) => `${m.name}(${MOA.ROLE[m.role]})`),
+            datasets: [{ label: "지출", data: r.members.map((m) => m.total), backgroundColor: COLORS[0] }] },
+    options: { indexAxis: "y", scales: { x: { ticks: { callback: wonTick } } }, plugins: { legend: { display: false } } },
+  });
+  document.getElementById("breakdown").innerHTML = r.expense_breakdown.map((x) => `
+    <tr><td>${x.rank}</td><td>${esc(x.account)}</td><td class="num">${x.entries}</td><td class="num">${won(x.amount)}</td>
+    <td class="num">${x.share_pct}%</td><td class="num">${x.diff >= 0 ? "+" : ""}${won(x.diff)}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">이 달 지출이 없습니다.</td></tr>`;
+  document.getElementById("tags").innerHTML = r.tags.map((t) => `
+    <tr><td><span class="chip">${esc(t.tag)}</span></td><td class="num">${t.entries}</td><td class="num">${won(t.total)}</td>
+    <td class="small muted">${t.first_date} ~ ${t.last_date}</td></tr>`).join("")
+    || `<tr><td colspan="4" class="muted">태그가 붙은 지출이 없습니다.</td></tr>`;
+  document.getElementById("as-of").textContent = `${r.balance_sheet.as_of} 기준`;
+  document.getElementById("sheet").innerHTML = r.balance_sheet.rows.map((x) => {
+    const total = x.label.endsWith("합계") || x.label.startsWith("순자산");
+    const label = x.label.replace("ASSET 합계", "자산 합계").replace("LIABILITY 합계", "부채 합계");
+    return `<tr${total ? ' style="font-weight:700"' : ""}><td>${esc(label)}</td><td class="num">${won(x.amount)}원</td></tr>`;
+  }).join("") || `<tr><td class="muted">기준일까지 지갑 원장이 없습니다.</td></tr>`;
+}
+load();
+</script>
+{% endblock %}

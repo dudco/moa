@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}로그인{% endblock %}
+{% block content %}
+<div class="card auth">
+  <h1>로그인</h1>
+  <form id="f">
+    <div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="username" required autofocus></div>
+    <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-error" id="err"></div>
+    <button class="primary" type="submit" style="width:100%">로그인</button>
+  </form>
+  <p class="small muted">계정이 없으면 <a href="/signup">가입하기</a></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await MOA.api("POST", "/api/auth/signin", { email: f.get("email"), password: f.get("password") });
+    location.href = {{ next | tojson }};
+  } catch (err) { MOA.showError(err, document.getElementById("err")); }
+};
+</script>
+{% endblock %}

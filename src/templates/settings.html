@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% set nav = "settings" %}
+{% block title %}설정{% endblock %}
+{% block content %}
+<div class="page-head"><h1>설정</h1></div>
+{% if not ledger.is_owner %}<div class="alert ok">조회만 할 수 있습니다. 변경은 가계부 소유자만 할 수 있습니다.</div>{% endif %}
+<div class="tabs">
+  <button data-tab="wallets" class="active">지갑</button>
+  <button data-tab="accounts">계정과목</button>
+  <button data-tab="members">구성원</button>
+  <button data-tab="recurring">정기 거래</button>
+</div>
+
+<section data-panel="wallets" class="stack">
+  {% if ledger.is_owner %}
+  <form class="card" id="wallet-form">
+    <h3>지갑 추가</h3>
+    <div class="row">
+      <div class="field"><label>이름</label><input name="name" maxlength="30" required></div>
+      <div class="field"><label>종류</label><select name="wallet_type">
+        <option value="CASH">현금</option><option value="BANK">통장</option><option value="SAVINGS">적금</option><option value="CARD">카드(부채)</option></select></div>
+      <div class="field"><label>기초 잔액 (카드는 갚을 금액)</label><input type="number" name="opening_balance" min="0" value="0"></div>
+      <div class="field"><label>기준일</label><input type="date" name="opening_date"></div>
+      <div><button class="primary" type="submit">추가</button></div>
+    </div>
+    <div class="form-error"></div>
+  </form>
+  {% endif %}
+  <div class="card"><table><thead><tr><th>이름</th><th>종류</th><th class="num">잔액</th><th>상태</th>{% if ledger.is_owner %}<th></th>{% endif %}</tr></thead><tbody id="wallets"></tbody></table></div>
+</section>
+
+<section data-panel="accounts" class="stack hidden">
+  {% if ledger.is_owner %}
+  <form class="card" id="account-form">
+    <h3>가계부 전용 계정 추가 (2단계까지)</h3>
+    <div class="row">
+      <div class="field"><label>유형</label><select name="account_type"><option value="EXPENSE">비용</option><option value="REVENUE">수익</option></select></div>
+      <div class="field"><label>상위 계정 (없으면 대분류)</label><select name="parent_id"></select></div>
+      <div class="field"><label>이름</label><input name="name" maxlength="30" required></div>
+      <div><button class="primary" type="submit">추가</button></div>
+    </div>
+    <div class="form-error"></div>
+  </form>
+  {% endif %}
+  <div class="grid cols-2">
+    <div class="card"><h3>비용</h3><div id="tree-EXPENSE"></div></div>
+    <div class="card"><h3>수익</h3><div id="tree-REVENUE"></div></div>
+  </div>
+</section>
+
+<section data-panel="members" class="stack hidden">
+  {% if ledger.is_owner %}
+  <form class="card" id="member-form">
+    <h3>구성원 초대 (가입한 이메일)</h3>
+    <div class="row">
+      <div class="field"><label>이메일</label><input name="email" type="email" required></div>
+      <div class="field"><label>역할</label><select name="role"><option value="EDITOR">편집자</option><option value="VIEWER">조회자</option></select></div>
+      <div><button class="primary" type="submit">초대</button></div>
+    </div>
+    <div class="form-error"></div>
+  </form>
+  {% endif %}
+  <div class="card"><table><thead><tr><th>이름</th><th>이메일</th><th>역할</th><th>참여일</th>{% if ledger.is_owner %}<th></th>{% endif %}</tr></thead><tbody id="members"></tbody></table></div>
+</section>
+
+<section data-panel="recurring" class="stack hidden">
+  {% if ledger.is_owner %}
+  <form class="card" id="rule-form">
+    <h3>정기 거래 추가</h3>
+    <div class="row">
+      <div class="field"><label>유형</label><select name="kind"><option value="EXPENSE">지출</option><option value="INCOME">수입</option></select></div>
+      <div class="field"><label>지갑</label><select name="wallet_id"></select></div>
+      <div class="field"><label>계정</label><select name="account_id"></select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>금액</label><input type="number" name="amount" min="1" required></div>
+      <div class="field"><label>매월 (일, 31이면 말일)</label><input type="number" name="day_of_month" min="1" max="31" required></div>
+      <div class="field"><label>시작월</label><input type="month" name="start_month" required></div>
+      <div class="field"><label>종료월 (선택)</label><input type="month" name="end_month"></div>
+      <div class="field"><label>메모</label><input name="description" maxlength="200"></div>
+      <div><button class="primary" type="submit">추가</button></div>
+    </div>
+    <div class="form-error"></div>
+  </form>
+  {% endif %}
+  <div class="card"><table><thead><tr><th>유형</th><th>내용</th><th>지갑 · 계정</th><th class="num">금액</th><th>매월</th><th>다음 실행</th><th>상태</th>{% if ledger.is_owner %}<th></th>{% endif %}</tr></thead><tbody id="rules"></tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, L, esc, won, WALLET, ROLE, KIND } = MOA;
+const isOwner = {{ ledger.is_owner | tojson }};
+let acc;
+
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== b.dataset.tab));
+  history.replaceState(null, "", "#" + b.dataset.tab);
+}));
+if (location.hash) document.querySelector(`.tabs [data-tab="${location.hash.slice(1)}"]`)?.click();
+
+/** 폼 공통: 제출 → fn(FormData) → 성공하면 폼 비우고 다시 불러오기 */
+function bindForm(id, fn) {
+  const form = document.getElementById(id);
+  if (!form) return;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const err = form.querySelector(".form-error");
+    err.textContent = "";
+    try { await fn(new FormData(form)); form.reset(); await loadAll(); }
+    catch (ex) { MOA.showError(ex, err); }
+  };
+}
+const deact = (id, label) => `<button class="link" data-deact="${id}" data-label="${esc(label)}">사용 안 함</button>`;
+
+async function loadAll() {
+  acc = await MOA.loadAccounts(true);
+  const [members, rules] = await Promise.all([api("GET", L("/members")), api("GET", L("/recurring-rules"))]);
+
+  document.getElementById("wallets").innerHTML = acc.walletsAll.map((w) => `
+    <tr class="${w.is_active ? "" : "muted"}"><td>${esc(w.name)}</td><td>${WALLET[w.wallet_type]}${w.wallet_type === "CARD" ? " (부채)" : ""}</td>
+    <td class="num">${won(w.balance)}원</td><td>${w.is_active ? "사용 중" : "사용 안 함"}</td>
+    ${isOwner ? `<td>${w.is_active ? deact(w.account_id, w.name) : ""}</td>` : ""}</tr>`).join("")
+    || `<tr><td colspan="5" class="muted">지갑이 없습니다.</td></tr>`;
+
+  for (const type of ["EXPENSE", "REVENUE"]) {
+    document.getElementById(`tree-${type}`).innerHTML = "<ul>" + acc[type].map((t) => `
+      <li>${esc(t.name)} ${t.is_system ? '<span class="badge">기본</span>' : `<span class="badge OWNER">전용</span> ${isOwner ? deact(t.account_id, t.name) : ""}`}
+      <ul>${t.children.map((c) => `<li>${esc(c.name)} ${c.is_system ? "" : `<span class="badge OWNER">전용</span> ${isOwner ? deact(c.account_id, c.name) : ""}`}</li>`).join("")}</ul></li>`).join("") + "</ul>";
+  }
+  const parentSel = document.querySelector("#account-form [name=parent_id]");
+  const typeSel = document.querySelector("#account-form [name=account_type]");
+  const fillParents = () => {
+    if (!parentSel) return;
+    parentSel.innerHTML = `<option value="">(대분류로 추가)</option>` +
+      acc[typeSel.value].map((t) => `<option value="${t.account_id}">${esc(t.name)}</option>`).join("");
+  };
+  if (typeSel) { typeSel.onchange = fillParents; fillParents(); }
+
+  document.getElementById("members").innerHTML = members.map((m) => `
+    <tr><td>${esc(m.display_name)}</td><td>${esc(m.email)}</td><td><span class="badge ${m.role}">${ROLE[m.role]}</span></td>
+    <td class="small muted">${m.joined_at.slice(0, 10)}</td>
+    ${isOwner ? `<td>${m.role === "OWNER" ? "" : `
+      <select data-role-of="${m.user_id}"><option value="EDITOR" ${m.role === "EDITOR" ? "selected" : ""}>편집자</option>
+      <option value="VIEWER" ${m.role === "VIEWER" ? "selected" : ""}>조회자</option></select>
+      <button class="link" data-remove="${m.user_id}" data-name="${esc(m.display_name)}">제외</button>`}</td>` : ""}</tr>`).join("");
+
+  document.getElementById("rules").innerHTML = rules.map((r) => `
+    <tr class="${r.is_active ? "" : "muted"}"><td>${KIND[r.kind]}</td><td>${esc(r.description || "")}</td>
+    <td class="small">${esc(r.wallet)} · ${esc(r.account)}</td><td class="num">${won(r.amount)}</td><td>${r.day_of_month}일</td>
+    <td>${r.is_active ? r.next_run_date : "-"}</td><td>${r.is_active ? "사용 중" : "중지"}</td>
+    ${isOwner ? `<td>${r.is_active ? `<button class="link" data-stop="${r.recurring_id}">중지</button>` : ""}</td>` : ""}</tr>`).join("")
+    || `<tr><td colspan="8" class="muted">정기 거래가 없습니다.</td></tr>`;
+
+  const ruleForm = document.getElementById("rule-form");
+  if (ruleForm) {
+    const kindSel = ruleForm.elements.kind;
+    const fill = () => {
+      ruleForm.elements.wallet_id.innerHTML = MOA.walletOptions(acc.wallets);
+      ruleForm.elements.account_id.innerHTML = MOA.categoryOptions(kindSel.value === "INCOME" ? acc.REVENUE : acc.EXPENSE);
+    };
+    kindSel.onchange = fill; fill();
+  }
+  bindButtons();
+}
+
+function bindButtons() {
+  document.querySelectorAll("[data-deact]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(`'${b.dataset.label}'을(를) 사용 안 함으로 바꿀까요? 이미 기록한 전표는 그대로 남습니다.`)) return;
+    try { await api("POST", L(`/accounts/${b.dataset.deact}/deactivate`)); await loadAll(); } catch (e) { MOA.showError(e); }
+  }));
+  document.querySelectorAll("[data-role-of]").forEach((s) => (s.onchange = async () => {
+    try { await api("PATCH", L(`/members/${s.dataset.roleOf}`), { role: s.value }); MOA.toast("역할을 바꿨습니다"); }
+    catch (e) { MOA.showError(e); }
+    await loadAll();
+  }));
+  document.querySelectorAll("[data-remove]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(`${b.dataset.name}님을 가계부에서 제외할까요? 그 사람이 쓴 전표는 남습니다.`)) return;
+    try { await api("DELETE", L(`/members/${b.dataset.remove}`)); await loadAll(); } catch (e) { MOA.showError(e); }
+  }));
+  document.querySelectorAll("[data-stop]").forEach((b) => (b.onclick = async () => {
+    try { await api("POST", L(`/recurring-rules/${b.dataset.stop}/deactivate`)); await loadAll(); } catch (e) { MOA.showError(e); }
+  }));
+}
+
+bindForm("wallet-form", async (f) => {
+  const r = await api("POST", L("/wallets"), {
+    name: f.get("name"), wallet_type: f.get("wallet_type"), opening_balance: Number(f.get("opening_balance") || 0),
+    opening_date: f.get("opening_date") || null });
+  MOA.toast(`지갑 추가 · 잔액 ${won(r.balance)}원${r.opening_entry_id ? ` (기초 잔액 전표 #${r.opening_entry_id})` : ""}`);
+});
+bindForm("account-form", async (f) => {
+  await api("POST", L("/accounts"), { name: f.get("name"), account_type: f.get("account_type"),
+                                      parent_id: f.get("parent_id") ? Number(f.get("parent_id")) : null });
+  MOA.toast("계정을 추가했습니다");
+});
+bindForm("member-form", async (f) => {
+  await api("POST", L("/members"), { email: f.get("email"), role: f.get("role") });
+  MOA.toast("구성원을 추가했습니다");
+});
+bindForm("rule-form", async (f) => {
+  const r = await api("POST", L("/recurring-rules"), {
+    kind: f.get("kind"), wallet_id: Number(f.get("wallet_id")), account_id: Number(f.get("account_id")),
+    amount: Number(f.get("amount")), day_of_month: Number(f.get("day_of_month")),
+    start_month: f.get("start_month") + "-01", end_month: f.get("end_month") ? f.get("end_month") + "-01" : null,
+    description: f.get("description") || null });
+  MOA.toast(`정기 거래 추가 · 첫 실행 ${r.next_run_date}`);
+});
+loadAll().catch((e) => MOA.showError(e));
+</script>
+{% endblock %}

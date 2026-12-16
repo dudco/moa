@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% set nav = "ledger" %}
+{% block title %}{{ ledger.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ ledger.name }}</h1>
+  {% if ledger.can_write %}
+  <div class="actions">
+    <button class="primary" data-new="EXPENSE">+ 지출</button>
+    <button data-new="INCOME">+ 수입</button>
+    <button data-new="TRANSFER">이체</button>
+  </div>
+  {% endif %}
+</div>
+<div class="grid cols-2">
+  <section class="card">
+    <h2>이번 달 예산 <a class="small" href="/ledgers/{{ ledger.id }}/budgets">자세히</a></h2>
+    <div id="budgets"><p class="muted">불러오는 중…</p></div>
+  </section>
+  <section class="card">
+    <h2>지갑</h2>
+    <div class="muted small">순자산(자산 − 부채)</div>
+    <div class="big" id="net-worth">-</div>
+    <div id="wallets" style="margin-top:8px"></div>
+  </section>
+</div>
+<section class="card" style="margin-top:16px">
+  <h2>최근 전표 <a class="small" href="/ledgers/{{ ledger.id }}/entries">전체 보기</a></h2>
+  <table>
+    <thead><tr><th>날짜</th><th>유형</th><th>내용</th><th>계정</th><th class="num">금액</th><th>작성</th></tr></thead>
+    <tbody id="recent"></tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+const { api, L, esc, won, KIND, WALLET } = MOA;
+const month = {{ month | tojson }};
+async function load() {
+  const [budgets, wallets, recent] = await Promise.all([
+    api("GET", L(`/budgets/${month}`)),
+    api("GET", L(`/wallets?month=${month}`)),
+    api("GET", L(`/entries?from=2000-01-01&to=2999-12-31&size=10`)),
+  ]);
+  document.getElementById("budgets").innerHTML = budgets.length
+    ? budgets.map(MOA.budgetBar).join("") : `<p class="muted">이번 달 예산이 없습니다.</p>`;
+  document.getElementById("net-worth").textContent = `${won(wallets.net_worth)}원`;
+  document.getElementById("wallets").innerHTML = wallets.wallets.map((w) => `
+    <div class="wallet ${w.is_active ? "" : "muted"}">
+      <span>${esc(w.name)} <span class="badge">${WALLET[w.wallet_type]}</span>
+        ${w.wallet_type === "CARD" ? '<span class="small muted">부채 · 갚아야 할 금액</span>' : ""}
+        ${w.is_active ? "" : '<span class="badge">사용 안 함</span>'}</span>
+      <span class="num">${won(w.balance)}원
+        <div class="small muted">이번 달 +${won(w.month_increase)} / −${won(w.month_decrease)}</div></span>
+    </div>`).join("") || `<p class="muted">지갑이 없습니다. 설정에서 추가하세요.</p>`;
+  document.getElementById("recent").innerHTML = recent.items.map((x) => `
+    <tr class="clickable" onclick="location.href='/ledgers/${MOA.ledgerId}/entries/${x.entry_id}'">
+      <td>${x.entry_date}</td><td>${KIND[x.kind]}</td>
+      <td>${esc(x.merchant || "")} <span class="muted small">${esc(x.description || "")}</span></td>
+      <td class="small">${esc(x.debit_accounts || "")} ← ${esc(x.credit_accounts || "")}</td>
+      <td class="num">${won(x.amount)}</td><td class="small muted">${esc(x.created_by)}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">전표가 없습니다.</td></tr>`;
+}
+document.querySelectorAll("[data-new]").forEach((b) =>
+  (b.onclick = () => MOA.openEntryModal({ kind: b.dataset.new, onSaved: load })));
+load().catch((e) => MOA.showError(e));
+</script>
+{% endblock %}
