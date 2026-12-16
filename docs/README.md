@@ -2,6 +2,7 @@
 
 설계 문서 정본: `moa_spec.xlsx`(명세서), `moa_user-scenario.md`(사용자 시나리오), `moa_erd.pdf`(ERD).
 최종 발표 자료: `moa_presentation.pptx` (14~21번 슬라이드에 시연 영상 포함).
+시연 녹화 원본: `demo/` (시나리오 단계별 클립 8개 + 전체 `moa-demo-full.mp4`, 시드 직후 서버에서 녹화).
 
 | 폴더 | 내용 |
 |---|---|
