@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import threading
 from contextlib import contextmanager
 from typing import Literal
 
@@ -28,9 +29,15 @@ _ISOLATION = {
     "serializable": IsolationLevel.SERIALIZABLE,
 }
 _pools: dict[Role, ConnectionPool] = {}
+_pools_lock = threading.Lock()      # 여러 스레드가 동시에 처음 connect()해도 풀은 하나씩
 
 
 def open_pools() -> None:
+    with _pools_lock:
+        _open_pools()
+
+
+def _open_pools() -> None:
     s = get_settings()
     for role, url, size in (("app", s.app_url, 10), ("batch", s.batch_url, 2), ("audit", s.audit_url, 2)):
         if role not in _pools:
@@ -43,9 +50,10 @@ def open_pools() -> None:
 
 
 def close_pools() -> None:
-    while _pools:
-        _, pool = _pools.popitem()
-        pool.close()
+    with _pools_lock:
+        while _pools:
+            _, pool = _pools.popitem()
+            pool.close()
 
 
 @contextmanager

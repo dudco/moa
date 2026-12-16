@@ -47,6 +47,13 @@ uv run pytest                                     # 호스트에서 (localhost:5
 docker compose exec app uv run --no-sync pytest   # 또는 app 컨테이너 안에서
 ```
 
+## 정기 거래 배치
+
+```bash
+uv run python -m src.jobs.recurring --date 2026-11-25                      # 호스트에서
+docker compose exec app uv run --no-sync python -m src.jobs.recurring      # 컨테이너에서 (오늘 기준)
+```
+
 ## 시드 다시 만들기
 
 ```bash
