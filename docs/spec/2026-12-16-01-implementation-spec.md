@@ -25,7 +25,7 @@
 
 ## 3. 산출물과 디렉터리 구조
 
-시나리오 4.1·4.5와 Function 시트 "소스 파일" 열을 따르되, 폴더 이름은 ADR 2026-12-16-02에 따라 `db/` → `migrations/`, `moa/` → `src/moa/`로 바꾼다. 설계 문서의 `moa/services/auth.py`는 `src/moa/services/auth.py`로 읽는다.
+시나리오 4.1·4.5와 Function 시트 "소스 파일" 열을 따르되, 폴더 이름은 ADR 2026-12-16-02에 따라 `db/` → `migrations/`, `moa/` → `src/`로 바꾼다. 설계 문서의 `moa/services/auth.py`는 `src/services/auth.py`로 읽는다.
 
 ```
 moa/                    (git 저장소, ~/Desktop/study/moa)
@@ -37,7 +37,7 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 │   ├─ 0002_schema.sql  테이블 10 · 트리거 8 · RLS 정책 25 · 보안 함수 5 · GRANT · 인덱스
 │   ├─ 0003_seed.sql    사용자 5 · 가계부 2 · 계정 36 · 전표 2,680 / 라인 5,360
 │   └─ perf/seed_perf.sql   전표 약 21만 (성능 비교용, 선택. 번호 순서에 넣지 않음)
-├─ src/moa/             파이썬 패키지 (uv src 레이아웃, import 이름은 moa)
+├─ src/                 앱 코드 (저장소 루트에서 `src.main:app`으로 실행)
 │   ├─ main.py          앱 생성, SessionMiddleware, 예외 핸들러 (FUNC-37)
 │   ├─ db.py            연결 풀 3개, transaction() (FUNC-03)
 │   ├─ api/             deps.py (FUNC-36) · auth · ledgers · entries · budgets · reports · admin

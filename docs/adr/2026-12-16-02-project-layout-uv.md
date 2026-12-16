@@ -13,9 +13,9 @@
    - `0001_roles.sql`(superuser) → `0002_schema.sql`(moa_owner) → `0003_seed.sql`(moa_owner)
    - 성능 비교용 대량 시드는 선택 실행이라 번호 순서 밖 `migrations/perf/seed_perf.sql`에 둔다.
    - 마이그레이션 도구(Alembic 등)는 쓰지 않는다. 명세서 Query 시트의 SQL과 psql 실행 절차를 그대로 유지하기 위해서다. 스키마가 바뀌면 `0004_…sql`을 추가한다.
-2. **앱 코드는 `src/moa/`** (uv 기본 src 레이아웃). import 이름은 `moa` 그대로라서 `uvicorn moa.main:app`, `python -m moa.jobs.recurring` 등 설계 문서의 명령은 `uv run`만 앞에 붙이면 된다.
+2. **앱 코드는 `src/` 바로 아래**에 둔다. 저장소 자체가 `~/Desktop/study/moa`이므로 `src/moa/`처럼 한 단계 더 두지 않는다. 저장소 루트에서 `src`를 패키지로 import한다(`src/__init__.py`): `uvicorn src.main:app`, `python -m src.jobs.recurring`. uv는 `package = false`(빌드하지 않는 앱)로 쓴다.
 3. **의존성은 uv**로 관리한다. `pyproject.toml`에 선언하고 `uv.lock`을 커밋한다. `requirements.txt`는 만들지 않는다.
-   - 설치: `uv sync` / 실행: `uv run uvicorn moa.main:app --reload --port 8000`
+   - 설치: `uv sync` / 실행: `uv run uvicorn src.main:app --reload --port 8000`
    - 테스트 도구(pytest, httpx)는 `[dependency-groups] dev`에 둔다.
 
 ## 설계 문서와의 차이
@@ -25,6 +25,6 @@
 | 설계 문서 표기 | 이 저장소 |
 |---|---|
 | `roles.sql` / `schema.sql` / `seed.sql` / `seed_perf.sql` | `migrations/0001_roles.sql` / `0002_schema.sql` / `0003_seed.sql` / `perf/seed_perf.sql` |
-| `moa/services/*.py` 등 | `src/moa/services/*.py` |
+| `moa/services/*.py` 등 | `src/services/*.py` |
 | `pip install -r requirements.txt` | `uv sync` |
-| `uvicorn moa.main:app` · `python -m moa.jobs.recurring` · `pytest tests/` | 앞에 `uv run` |
+| `uvicorn moa.main:app` · `python -m moa.jobs.recurring` · `pytest tests/` | `uv run uvicorn src.main:app` · `uv run python -m src.jobs.recurring` · `uv run pytest` |

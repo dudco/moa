@@ -9,7 +9,7 @@
 
 ```bash
 uv sync                                       # 의존성 설치 (Python 3.12, .venv 생성)
-uv run uvicorn moa.main:app --reload --port 8000
+uv run uvicorn src.main:app --reload --port 8000
 uv run pytest
 ```
 

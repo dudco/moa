@@ -19,12 +19,10 @@ dev = [
     "httpx>=0.27",
 ]
 
-[build-system]
-requires = ["uv_build>=0.8"]
-build-backend = "uv_build"
+[tool.uv]
+package = false   # 배포용 패키지가 아닌 앱. 코드는 src/ 에 두고 `src.main:app` 으로 실행
 
-[tool.uv.build-backend]
-module-name = "moa"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
