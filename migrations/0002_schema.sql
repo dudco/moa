@@ -19,13 +19,28 @@
 \else
 \set schema public
 \endif
+-- 계정 하나 방식(-v single_account=true): DB 계정을 새로 만들 수 없는 서버용 (tools/init_server_db.sh 참고)
+--   역할별 GRANT를 건너뛰고, 정책 대상을 PUBLIC으로, RLS를 소유자에게도 강제(FORCE)한다.
+--   배치·감사 연결은 application_name=moa_rls_bypass 로 RLS를 우회한다(BYPASSRLS 대신).
+\if :{?single_account}
+\else
+\set single_account false
+\endif
+\if :single_account
+\set app_role PUBLIC
+\else
+\set app_role moa_app
+\endif
 SET client_min_messages = warning;
 SET search_path = :"schema";
 
 BEGIN;
 
 REVOKE ALL ON SCHEMA :"schema" FROM PUBLIC;
+\if :single_account
+\else
 GRANT USAGE ON SCHEMA :"schema" TO moa_app, moa_batch, moa_audit;
+\endif
 
 -- ===========================================================================
 -- 1. 테이블
@@ -593,58 +608,58 @@ ALTER TABLE budget         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE recurring_rule ENABLE ROW LEVEL SECURITY;
 
 -- ledger (2): INSERT는 create_ledger()로만, DELETE 없음
-CREATE POLICY p_ledger_select ON ledger FOR SELECT TO moa_app
+CREATE POLICY p_ledger_select ON ledger FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_ledger_update ON ledger FOR UPDATE TO moa_app
+CREATE POLICY p_ledger_update ON ledger FOR UPDATE TO :app_role
     USING      (ledger_id IN (SELECT my_ledger_ids('OWNER')))
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')));
 
 -- ledger_member (4): 관리는 OWNER, 대상 행이 OWNER면 불가
-CREATE POLICY p_member_select ON ledger_member FOR SELECT TO moa_app
+CREATE POLICY p_member_select ON ledger_member FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_member_insert ON ledger_member FOR INSERT TO moa_app
+CREATE POLICY p_member_insert ON ledger_member FOR INSERT TO :app_role
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND role <> 'OWNER');
-CREATE POLICY p_member_update ON ledger_member FOR UPDATE TO moa_app
+CREATE POLICY p_member_update ON ledger_member FOR UPDATE TO :app_role
     USING      (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND role <> 'OWNER')
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND role <> 'OWNER');
-CREATE POLICY p_member_delete ON ledger_member FOR DELETE TO moa_app
+CREATE POLICY p_member_delete ON ledger_member FOR DELETE TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND role <> 'OWNER');
 
 -- account (3): 시스템 계정은 모두 조회, 관리는 ADMIN / 가계부 계정은 OWNER, 자본 계정은 create_ledger만
-CREATE POLICY p_account_select ON account FOR SELECT TO moa_app
+CREATE POLICY p_account_select ON account FOR SELECT TO :app_role
     USING (ledger_id IS NULL OR ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_account_insert ON account FOR INSERT TO moa_app
+CREATE POLICY p_account_insert ON account FOR INSERT TO :app_role
     WITH CHECK ((ledger_id IS NULL AND is_admin())
              OR (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND account_type <> 'EQUITY'));
-CREATE POLICY p_account_update ON account FOR UPDATE TO moa_app
+CREATE POLICY p_account_update ON account FOR UPDATE TO :app_role
     USING      ((ledger_id IS NULL AND is_admin())
              OR (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND account_type <> 'EQUITY'))
     WITH CHECK ((ledger_id IS NULL AND is_admin())
              OR (ledger_id IN (SELECT my_ledger_ids('OWNER')) AND account_type <> 'EQUITY'));
 
 -- journal_entry (2): 기록은 EDITOR 이상(OPENING은 OWNER), 작성자는 본인
-CREATE POLICY p_entry_select ON journal_entry FOR SELECT TO moa_app
+CREATE POLICY p_entry_select ON journal_entry FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_entry_insert ON journal_entry FOR INSERT TO moa_app
+CREATE POLICY p_entry_insert ON journal_entry FOR INSERT TO :app_role
     WITH CHECK (created_by = app_uid()
                 AND ledger_id IN (SELECT my_ledger_ids(CASE WHEN entry_kind = 'OPENING' THEN 'OWNER' ELSE 'EDITOR' END)));
 
 -- journal_line (2)
-CREATE POLICY p_line_select ON journal_line FOR SELECT TO moa_app
+CREATE POLICY p_line_select ON journal_line FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_line_insert ON journal_line FOR INSERT TO moa_app
+CREATE POLICY p_line_insert ON journal_line FOR INSERT TO :app_role
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('EDITOR')));
 
 -- tag (2)
-CREATE POLICY p_tag_select ON tag FOR SELECT TO moa_app
+CREATE POLICY p_tag_select ON tag FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_tag_insert ON tag FOR INSERT TO moa_app
+CREATE POLICY p_tag_insert ON tag FOR INSERT TO :app_role
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('EDITOR')));
 
 -- entry_tag (2): 전표가 보이는 사람만 조회, 연결은 EDITOR 이상이고 태그와 전표가 같은 가계부
-CREATE POLICY p_entry_tag_select ON entry_tag FOR SELECT TO moa_app
+CREATE POLICY p_entry_tag_select ON entry_tag FOR SELECT TO :app_role
     USING (EXISTS (SELECT 1 FROM journal_entry e WHERE e.entry_id = entry_tag.entry_id));
-CREATE POLICY p_entry_tag_insert ON entry_tag FOR INSERT TO moa_app
+CREATE POLICY p_entry_tag_insert ON entry_tag FOR INSERT TO :app_role
     WITH CHECK (EXISTS (SELECT 1
                         FROM journal_entry e
                         JOIN tag g ON g.ledger_id = e.ledger_id
@@ -653,25 +668,25 @@ CREATE POLICY p_entry_tag_insert ON entry_tag FOR INSERT TO moa_app
                           AND e.ledger_id IN (SELECT my_ledger_ids('EDITOR'))));
 
 -- budget (4): 조회는 구성원, 변경은 OWNER
-CREATE POLICY p_budget_select ON budget FOR SELECT TO moa_app
+CREATE POLICY p_budget_select ON budget FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_budget_insert ON budget FOR INSERT TO moa_app
+CREATE POLICY p_budget_insert ON budget FOR INSERT TO :app_role
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')));
-CREATE POLICY p_budget_update ON budget FOR UPDATE TO moa_app
+CREATE POLICY p_budget_update ON budget FOR UPDATE TO :app_role
     USING      (ledger_id IN (SELECT my_ledger_ids('OWNER')))
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')));
-CREATE POLICY p_budget_delete ON budget FOR DELETE TO moa_app
+CREATE POLICY p_budget_delete ON budget FOR DELETE TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids('OWNER')));
 
 -- recurring_rule (4): 조회는 구성원, 변경은 OWNER
-CREATE POLICY p_rr_select ON recurring_rule FOR SELECT TO moa_app
+CREATE POLICY p_rr_select ON recurring_rule FOR SELECT TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids()));
-CREATE POLICY p_rr_insert ON recurring_rule FOR INSERT TO moa_app
+CREATE POLICY p_rr_insert ON recurring_rule FOR INSERT TO :app_role
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')));
-CREATE POLICY p_rr_update ON recurring_rule FOR UPDATE TO moa_app
+CREATE POLICY p_rr_update ON recurring_rule FOR UPDATE TO :app_role
     USING      (ledger_id IN (SELECT my_ledger_ids('OWNER')))
     WITH CHECK (ledger_id IN (SELECT my_ledger_ids('OWNER')));
-CREATE POLICY p_rr_delete ON recurring_rule FOR DELETE TO moa_app
+CREATE POLICY p_rr_delete ON recurring_rule FOR DELETE TO :app_role
     USING (ledger_id IN (SELECT my_ledger_ids('OWNER')));
 
 -- ===========================================================================
@@ -681,6 +696,57 @@ CREATE POLICY p_rr_delete ON recurring_rule FOR DELETE TO moa_app
 REVOKE ALL ON ALL TABLES    IN SCHEMA :"schema" FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA :"schema" FROM PUBLIC;
 
+\if :single_account
+-- 계정 하나 방식: 역할별 GRANT 대신 아래 설정 (소유자가 앱·배치·감사를 모두 맡는다)
+-- 1) 소유자에게도 RLS 강제
+ALTER TABLE ledger         FORCE ROW LEVEL SECURITY;
+ALTER TABLE ledger_member  FORCE ROW LEVEL SECURITY;
+ALTER TABLE account        FORCE ROW LEVEL SECURITY;
+ALTER TABLE journal_entry  FORCE ROW LEVEL SECURITY;
+ALTER TABLE journal_line   FORCE ROW LEVEL SECURITY;
+ALTER TABLE tag            FORCE ROW LEVEL SECURITY;
+ALTER TABLE entry_tag      FORCE ROW LEVEL SECURITY;
+ALTER TABLE budget         FORCE ROW LEVEL SECURITY;
+ALTER TABLE recurring_rule FORCE ROW LEVEL SECURITY;
+-- 2) BYPASSRLS 대신: application_name 이 moa_rls_bypass 인 연결(배치·감사·시드)만 모든 행
+--    (일반 계정은 ALTER FUNCTION … SET 에 사용자 정의 설정을 쓸 수 없어서, 누구나 쓸 수 있는 application_name을 표지로 쓴다)
+DO $$
+DECLARE t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['ledger','ledger_member','account','journal_entry','journal_line',
+                             'tag','entry_tag','budget','recurring_rule'] LOOP
+        EXECUTE format('CREATE POLICY p_%s_bypass ON %I FOR ALL TO PUBLIC '
+                       'USING (current_setting(''application_name'') = ''moa_rls_bypass'') '
+                       'WITH CHECK (current_setting(''application_name'') = ''moa_rls_bypass'')', t, t);
+    END LOOP;
+END $$;
+-- 2-1) 원래 정책 25개도 우회 연결이면 바로 true (CASE로 먼저 판단). 이게 없으면 정책 → my_ledger_ids()
+--      → ledger_member 조회 → 다시 정책 … 으로 무한 재귀한다 (OR로 묶인 정책은 순서대로 끊기지 않는다)
+DO $$
+DECLARE p record; bypass constant text := 'current_setting(''application_name'') = ''moa_rls_bypass''';
+BEGIN
+    FOR p IN SELECT policyname, tablename, qual, with_check FROM pg_policies
+             WHERE schemaname = current_schema() AND policyname NOT LIKE '%\_bypass' LOOP
+        IF p.qual IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON %I USING (CASE WHEN %s THEN true ELSE (%s) END)',
+                           p.policyname, p.tablename, bypass, p.qual);
+        END IF;
+        IF p.with_check IS NOT NULL THEN
+            EXECUTE format('ALTER POLICY %I ON %I WITH CHECK (CASE WHEN %s THEN true ELSE (%s) END)',
+                           p.policyname, p.tablename, bypass, p.with_check);
+        END IF;
+    END LOOP;
+END $$;
+-- 3) SECURITY DEFINER 함수는 원래 "RLS가 적용되지 않는 소유자"로 돌았다 → 함수 안에서만 우회를 켠다
+DO $$
+DECLARE f regprocedure;
+BEGIN
+    FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+             WHERE p.pronamespace = current_schema()::regnamespace AND p.prosecdef LOOP
+        EXECUTE format('ALTER FUNCTION %s SET application_name = ''moa_rls_bypass''', f);
+    END LOOP;
+END $$;
+\else
 -- moa_app: 최소 권한. 원장은 SELECT·INSERT만, balance·password_hash 컬럼 쓰기/읽기 불가
 GRANT SELECT (user_id, email, display_name, system_role, created_at) ON app_user TO moa_app;
 GRANT INSERT (email, password_hash, display_name)                    ON app_user TO moa_app;
@@ -719,5 +785,6 @@ GRANT UPDATE (next_run_date, is_active) ON recurring_rule TO moa_batch;
 GRANT SELECT (user_id, email, display_name, system_role, created_at) ON app_user TO moa_audit;
 GRANT SELECT ON ledger, ledger_member, account, journal_entry, journal_line,
                 tag, entry_tag, budget, recurring_rule TO moa_audit;
+\endif
 
 COMMIT;

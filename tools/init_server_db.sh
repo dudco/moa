@@ -4,14 +4,20 @@
 #   set -a; . ./.env.prod; set +a        # 비밀번호·DB 이름 읽기
 #   bash tools/init_server_db.sh
 #
-# DB "$MOA_DB_NAME" 이 없으면: 새 DB를 만들고 public 스키마에 설치 (docker/db/10-init.sh 와 같다)
-# DB "$MOA_DB_NAME" 이 이미 있으면: 그 DB 안에 스키마 "$MOA_DB_SCHEMA"(기본 moa)를 만들어 설치.
+# 방식 3가지
+#   A) MOA_DB_URL 이 있으면: 계정 하나 방식. superuser·CREATEROLE 없이 그 계정(DB 소유자 등)으로
+#      스키마 "$MOA_DB_SCHEMA" 를 만들어 설치한다. 앱도 같은 MOA_DB_URL 로 접속한다(src/config.py).
+#      RLS는 FORCE로 소유자에게도 적용, 배치·감사는 application_name=moa_rls_bypass 로 우회.
+#   아래 B·C는 superuser(PSQL_SU)가 필요하다.
+# B) DB "$MOA_DB_NAME" 이 없으면: 새 DB를 만들고 public 스키마에 설치 (docker/db/10-init.sh 와 같다)
+# C) DB "$MOA_DB_NAME" 이 이미 있으면: 그 DB 안에 스키마 "$MOA_DB_SCHEMA"(기본 moa)를 만들어 설치.
 #   기존 스키마·테이블·DB 설정은 건드리지 않는다. MOA 계정 4개의 search_path만 그 스키마로 둔다.
 #
 # 환경변수
+#   MOA_DB_URL      (A) postgresql://계정:비밀번호@호스트:포트/DB  (비밀번호의 특수문자는 %XX로)
 #   MOA_DB_NAME     DB 이름 (기본 moa)
 #   MOA_DB_SCHEMA   이미 있는 DB에 설치할 때 쓸 스키마 (기본 moa)
-#   MOA_OWNER_PW MOA_APP_PW MOA_BATCH_PW MOA_AUDIT_PW   계정 비밀번호 (필수)
+#   MOA_OWNER_PW MOA_APP_PW MOA_BATCH_PW MOA_AUDIT_PW   (B·C) 새로 만들 계정 비밀번호
 #   MOA_SEED        1이면 시연 데이터(0003_seed.sql)를 넣는다 (기본 1)
 #   PG_HOST PG_PORT moa_owner가 접속할 주소 (기본 localhost 5432)
 #   PSQL_SU         superuser psql 명령 (기본 "sudo -u postgres psql")
@@ -23,6 +29,29 @@ SCHEMA="${MOA_DB_SCHEMA:-moa}"
 HOST="${PG_HOST:-localhost}"
 PORT="${PG_PORT:-5432}"
 PSQL_SU="${PSQL_SU:-sudo -u postgres psql}"
+[[ "$SCHEMA" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "MOA_DB_SCHEMA는 영문 소문자·숫자·_ 만: $SCHEMA"; exit 1; }
+
+if [ -n "${MOA_DB_URL:-}" ]; then
+    u_psql() { psql "$MOA_DB_URL" -v ON_ERROR_STOP=1 -q "$@"; }
+    me="$(u_psql -tAc "SELECT current_user || '@' || current_database()")" || { echo "MOA_DB_URL 로 접속하지 못했습니다"; exit 1; }
+    if [ "$(u_psql -tAc "SELECT 1 FROM pg_namespace WHERE nspname = '$SCHEMA'")" = "1" ]; then
+        echo "스키마 \"$SCHEMA\" 가 이미 있습니다. 다시 설치하려면: DROP SCHEMA $SCHEMA CASCADE;  (또는 MOA_DB_SCHEMA 로 다른 이름)"
+        exit 1
+    fi
+    echo "계정 하나 방식: $me 에 스키마 \"$SCHEMA\" 를 만들어 설치"
+    u_psql -c "CREATE SCHEMA \"$SCHEMA\""
+    echo "2) migrations/0002_schema.sql (single_account)"
+    PGOPTIONS="-c search_path=$SCHEMA" u_psql -v schema="$SCHEMA" -v single_account=true -f migrations/0002_schema.sql
+    if [ "${MOA_SEED:-1}" = "1" ]; then
+        echo "2) migrations/0003_seed.sql"
+        PGAPPNAME=moa_rls_bypass PGOPTIONS="-c search_path=$SCHEMA" u_psql -f migrations/0003_seed.sql
+    fi
+    echo "   (0004_tuning 은 앱 접속 옵션 random_page_cost=1.1 로 대신)"
+    PGAPPNAME=moa_rls_bypass PGOPTIONS="-c search_path=$SCHEMA" u_psql -tAc \
+        "SELECT '완료: 사용자 ' || (SELECT count(*) FROM app_user) || '명, 가계부 ' || (SELECT count(*) FROM ledger) || '개, 전표 ' || (SELECT count(*) FROM journal_entry) || '건'"
+    exit 0
+fi
+
 for v in MOA_OWNER_PW MOA_APP_PW MOA_BATCH_PW MOA_AUDIT_PW; do
     [ -n "${!v:-}" ] || { echo "$v 가 비어 있습니다 (.env.prod 를 읽었는지 확인)"; exit 1; }
 done
