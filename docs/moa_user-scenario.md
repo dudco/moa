@@ -7,7 +7,7 @@
 | 제출일 | 2026-11-30 |
 | 문서 버전 | v1 (복식부기 원장 + DB 수준 권한 + FastAPI Web UI) |
 
-관련 문서는 명세서 `moa_spec.xlsx`, ERD `moa_erd.pdf`, 계정 생성 `roles.sql`, DDL `schema.sql`, 시드 `seed.sql`·`seed_perf.sql`입니다. 이 문서의 REQ / FEAT / FUNC / QRY / TEST 번호는 명세서와 같고, 테이블·컬럼 이름은 ERD·`schema.sql`과 같습니다.
+관련 문서는 명세서 `moa_spec.xlsx`, ERD `moa_erd.pdf`, 계정 생성 `migrations/0001_roles.sql`, DDL `migrations/0002_schema.sql`, 시드 `migrations/0003_seed.sql`·`migrations/perf/seed_perf.sql`, 플래너 설정 `migrations/0004_tuning.sql`입니다(구현 저장소 기준, 2026-12-16 갱신). 이 문서의 REQ / FEAT / FUNC / QRY / TEST 번호는 명세서와 같고, 테이블·컬럼 이름은 ERD·`schema.sql`과 같습니다.
 
 ---
 
@@ -97,12 +97,12 @@
 | 편집자 (EDITOR) | 함께 돈을 쓰는 구성원. 예: 배우자 박서준 | 소속 가계부 조회. 전표 기록·정정(작성자는 본인 명의만). 계정·예산·구성원 변경은 RLS가 거부 |
 | 조회자 (VIEWER) | 현황을 보기만 하는 구성원. 예: 대학생 동생 김하늘 | 소속 가계부 **조회만**. 어떤 INSERT/UPDATE도 RLS가 거부 |
 | 시스템 관리자 (ADMIN) | 서비스 운영자. `app_user.system_role = 'ADMIN'` | 시스템 수익·비용 계정(`account.ledger_id IS NULL`) 추가·비활성화. 개별 가계부의 전표는 볼 수 없음 |
-| 정기 거래 실행기 (외부 시스템) | 매일 00:10 cron이 배치 `python -m moa.jobs.recurring`을 `moa_batch` 계정으로 실행. 관리자 화면 [지금 실행]도 같은 함수 | RLS 우회. `recurring_rule` 조회·다음 실행일 갱신, 전표·라인 INSERT만 가능 |
+| 정기 거래 실행기 (외부 시스템) | 매일 00:10 cron이 배치 `python -m src.jobs.recurring`을 `moa_batch` 계정으로 실행. 관리자 화면 [지금 실행]도 같은 함수 | RLS 우회. `recurring_rule` 조회·다음 실행일 갱신, 전표·라인 INSERT만 가능 |
 | 감사 계정 (외부 시스템) | 관리자 화면 [정합성 점검]을 누르면 서버가 `moa_audit` 계정 연결로 실행 | RLS 우회, **읽기 전용**. 비밀번호 해시 컬럼은 볼 수 없음 |
 
 한 사용자는 여러 가계부에 서로 다른 역할로 속할 수 있습니다.
 
-**시나리오 등장인물과 시드 데이터** (`seed.sql` 기준)
+**시나리오 등장인물과 시드 데이터** (`migrations/0003_seed.sql` 기준)
 
 | user_id | 이름 | 이메일 | 역할 |
 |---|---|---|---|
@@ -123,7 +123,7 @@
 | 105 | 기초 순자산 | EQUITY | 가계부 1 |
 | 201~203 | 민호 현금, 토스뱅크, 기초 순자산 | | 가계부 2 |
 
-가계부 1에는 2025-01-01 ~ 2026-11-07의 전표 2,680개(분개 라인 5,360개)가 들어 있습니다. 실행 예시의 금액·ID는 `seed.sql`을 넣은 직후 SC-02 → SC-12 순서로 실행했을 때의 값입니다. 이 순서 전체를 실제 DB에서 재생해 확인했습니다. 롤백된 INSERT도 IDENTITY 번호를 쓰기 때문에, 중간에 실패한 요청이 있으면 다음 ID가 건너뜁니다.
+가계부 1에는 2025-01-01 ~ 2026-11-07의 전표 2,680개(분개 라인 5,360개)가 들어 있습니다. 실행 예시의 금액·ID는 설계 단계(v1, 2026-11-30)의 시드로 SC-02 → SC-12 순서를 재생했을 때의 값입니다. 구현 단계에서 시드 생성기(`tools/gen_seed.py`)로 다시 만든 시드는 금액이 달라서, **실제 구현으로 재생한 값은 시연 시나리오 문서(`docs/plan/2026-12-16-09-demo-scenario.md`)와 명세서 Test 시트 "실제 결과"에 있습니다.** 흐름·오류 코드·메시지는 이 문서와 같습니다. 롤백된 INSERT도 IDENTITY 번호를 쓰기 때문에, 중간에 실패한 요청이 있으면 다음 ID가 건너뜁니다.
 
 ---
 
@@ -522,7 +522,7 @@ POST /api/ledgers/1/entries  {"kind": "EXPENSE", "wallet_id": 101, "splits": [{"
 **진행 흐름** (FUNC-32)
 
 1. 실행 경로는 두 가지이고, 둘 다 같은 함수 `run_recurring_rules(run_date)`를 `moa_batch` 계정으로 호출한다.
-   - **cron**: `python -m moa.jobs.recurring`. 웹 서버와 별개의 배치 프로세스다.
+   - **cron**: `python -m src.jobs.recurring`. 웹 서버와 별개의 배치 프로세스다.
    - **관리자 화면** `/admin`의 [정기 거래 지금 실행]: `POST /api/admin/recurring/run?date=…`. 먼저 `is_admin()`을 확인하고, 일반 사용자는 403이다.
 2. 날짜가 된 활성 규칙 id를 가져온다 (QRY-36, 부분 인덱스 `idx_rr_due`).
 3. 규칙마다 **별도 트랜잭션**을 연다.
@@ -541,7 +541,7 @@ POST /api/admin/recurring/run?date=2026-11-15
         "entries": [{"rule": 4, "description": "휴대폰 2회선", "entry_id": 2687, "date": "2026-11-15"}]}
 
 # 11-25 00:10  cron 배치와 운영자의 [지금 실행]이 동시에
-[cron ] $ python -m moa.jobs.recurring --date 2026-11-25
+[cron ] $ python -m src.jobs.recurring --date 2026-11-25
 [cron ] 2026-11-25 정기 거래: 생성 2 · 건너뜀 0 · 실패 0  (#2688 지민 월급, #2689 서준 월급)
 [admin] POST /api/admin/recurring/run?date=2026-11-25
         → 200 {"run_date": "2026-11-25", "created": 0, "skipped": 0, "failed": 0, "entries": []}
@@ -723,7 +723,7 @@ POST /api/ledgers/1/entries   X-Moa-Pause: after_lines:30   {…, "amount": 5500
   - (b) 서준의 휴대폰에서 저장 버튼이 두 번 눌렸다(느린 네트워크에서 연타). 같은 `Idempotency-Key`로 요청 2개가 간다.
   - (c) 지민이 SC-02의 중고 거래 수입(#2683)을 [취소]하고, 다른 탭에서 한 번 더 [취소]를 누른다.
 - **기대 동작**:
-  - (a) 먼저 커밋한 수정만 반영(201)되고, 나중 사람은 409 `ALREADY_AMENDED`를 받아 최신 내용을 다시 본다.
+  - (a) 먼저 커밋한 수정만 반영(201)되고, 나중 사람은 409 `ALREADY_AMENDED`(도착이 늦어 원 전표가 이미 수정된 뒤면 409 `NOT_EDITABLE`)를 받아 최신 내용을 다시 본다.
   - (b) 전표는 1개만 생긴다. 두 번째 요청은 200 + `Idempotent-Replayed: true`로 같은 전표 번호를 받는다.
   - (c) 두 번째 취소는 409다.
 
@@ -866,7 +866,7 @@ ERROR:  permission denied for table account
 $ psql -U moa_owner -d moa -c "UPDATE journal_line SET debit = 1 WHERE line_id = 1;"
 ERROR:  원장(journal_line)은 수정·삭제할 수 없습니다. 역분개 전표로 정정하세요
 
-$ psql -U moa_app -d moa -f tests/violations_ledger.sql
+$ psql -U moa_app -d moa -f tests/sql/violations_ledger.sql
 ERROR:  다른 가계부의 계정(201)으로 분개할 수 없습니다
 ERROR:  new row for relation "journal_line" violates check constraint "ck_line_amount"
 ERROR:  자본 계정은 기초 잔액 전표에서만 쓸 수 있습니다
@@ -941,12 +941,12 @@ GET /api/admin/integrity
    │  쿠키 moa_session (서명, HttpOnly, SameSite=Lax)
    ▼
  ┌───────────────────────────── FastAPI 앱 (uvicorn) ─────────────────────────────┐
- │ moa/main.py        앱 생성, SessionMiddleware, 예외 핸들러(FUNC-37: SQLSTATE→HTTP) │
- │ moa/pages.py       화면 라우트 GET /, /signin, /ledgers/{id}/… → 템플릿          │
- │ moa/api/*.py       JSON API /api/… (Pydantic 입력 검증, OpenAPI 자동 문서 /docs)  │
+ │ src/main.py        앱 생성, SessionMiddleware, 예외 핸들러(FUNC-37: SQLSTATE→HTTP) │
+ │ src/pages.py       화면 라우트 GET /, /signin, /ledgers/{id}/… → 템플릿          │
+ │ src/api/*.py       JSON API /api/… (Pydantic 입력 검증, OpenAPI 자동 문서 /docs)  │
  │   Depends(current_user) FUNC-36 → get_member_role FUNC-04 → 서비스 함수         │
- │ moa/services/*.py  FUNC-01~35, 38 (분개 규칙·트랜잭션 경계. 권한 판정은 DB에 맡김)│
- │ moa/db.py          FUNC-03 transaction(): 연결 풀 → BEGIN → set_config(        │
+ │ src/services/*.py  FUNC-01~35, 38 (분개 규칙·트랜잭션 경계. 권한 판정은 DB에 맡김)│
+ │ src/db.py          FUNC-03 transaction(): 연결 풀 → BEGIN → set_config(        │
  │                    'app.user_id') → lock_timeout 3s → … → COMMIT / ROLLBACK     │
  └──────┬──────────────────────────────┬────────────────────────────┬────────────┘
         │ moa_app (RLS 적용)            │ moa_audit (읽기 전용)       │ moa_batch
@@ -959,7 +959,7 @@ GET /api/admin/integrity
  │            create_ledger                                                    │
  └──────────────────────────────────────────────────────────────────────────────┘
         ▲ moa_batch
- [cron 매일 00:10] python -m moa.jobs.recurring   (웹 서버와 별개의 배치 프로세스, FUNC-32)
+ [cron 매일 00:10] python -m src.jobs.recurring   (웹 서버와 별개의 배치 프로세스, FUNC-32)
 ```
 
 | 구성 요소 | 역할 | 사용 기술 |
@@ -967,10 +967,10 @@ GET /api/admin/integrity
 | Web UI (화면) | 로그인·가입, 내 가계부, 가계부 홈(예산 막대·지갑 카드·최근 전표), 전표 입력 창(지출·수입·이체·분할), 거래 검색, 전표 상세(분개·정정 이력·수정·취소), 예산, 보고서(차트), 설정(지갑·계정·구성원·정기 거래), 관리자 | HTML/CSS, Jinja2 템플릿(FastAPI가 렌더링), 바닐라 JavaScript `fetch`, Chart.js |
 | FastAPI 앱 | 화면 라우트와 JSON API를 한 앱에서 제공. 세션 쿠키 인증, Pydantic 입력 검증, 오류 응답 통일, OpenAPI 문서(`/docs`, 개발 모드만) | Python 3.12, FastAPI, Starlette SessionMiddleware(itsdangerous 서명), uvicorn |
 | 서비스 계층 | 분개 규칙(FUNC-16), 트랜잭션 경계, 오류 변환. 역할별 권한 판정은 하지 않음(DB가 함) | psycopg 3 `RawCursor` + 서버 측 Prepared Statement(명세의 `$1` SQL을 그대로 실행), argon2-cffi |
-| DB 접속 모듈 | 계정별 연결 풀(moa_app·moa_batch·moa_audit), `transaction()` 헬퍼 | psycopg_pool. API 함수는 동기 `def` → FastAPI가 스레드 풀에서 실행하므로 요청마다 연결이 따로 쓰임 |
-| 정기 거래 실행기 | cron 배치 + 관리자 화면 버튼. 같은 함수 FUNC-32 | `python -m moa.jobs.recurring` (moa_batch) |
+| DB 접속 모듈 | 계정별 연결 풀(moa_app·moa_batch·moa_audit), `transaction()` 헬퍼 | psycopg_pool(moa_app 10개). API 함수는 동기 `def` → FastAPI가 스레드 풀에서 실행하므로 요청마다 연결이 따로 쓰임. 연결 차례는 이벤트 루프의 세마포어에서 기다린다(스레드 풀 고갈 방지, 7단계) |
+| 정기 거래 실행기 | cron 배치 + 관리자 화면 버튼. 같은 함수 FUNC-32 | `python -m src.jobs.recurring` (moa_batch) |
 | DBMS | 원장 규칙(차대 균형·잔액·예산·불변)을 트리거로, 권한을 RLS·GRANT로 강제 | PostgreSQL 16 (로컬 검증 16.15) |
-| 테스트 도구 | API 테스트(같은 프로세스), 실제 서버 대상 동시 요청 재현, 장애 주입 헤더, EXPLAIN 비교 | pytest + FastAPI `TestClient`, `tests/run_concurrent.py`(httpx + `threading.Barrier`), psql |
+| 테스트 도구 | API 테스트(같은 프로세스), 실제 서버 대상 동시 요청 재현, 장애 주입 헤더, EXPLAIN 비교 | pytest + FastAPI `TestClient`, `tests/run_concurrent.py`(httpx + `threading.Barrier`), `tests/explain_compare.py`(EXPLAIN 비교), `tests/demo_run.py`(시연 리허설), psql |
 
 **화면 목록** (페이지 라우트는 HTML을 돌려주고, 데이터는 화면이 JSON API로 불러옴)
 
@@ -982,9 +982,9 @@ GET /api/admin/integrity
 | 전표 입력 창 (모달) | 유형 탭, 지갑·계정 트리, 금액, [+ 계정 추가](분할), 날짜·가맹점·메모·태그 | `POST …/entries` (+ `Idempotency-Key`) | EDITOR 이상 |
 | `/ledgers/{id}/entries` 거래 | 필터 바(기간·유형·계정·금액·키워드·태그·정렬), 표, 합계 줄, 페이지 | `GET …/entries?…` | VIEWER 이상 |
 | `/ledgers/{id}/entries/{eid}` 상세 | 분개 표(차변·대변), 정정 이력, [수정] [취소] | `GET …/entries/{eid}`, `POST …/amend`, `POST …/cancel` | VIEWER 이상 (버튼은 EDITOR 이상) |
-| `/ledgers/{id}/budgets/{yyyy-mm}` 예산 | 예산 표·막대(WARN 노랑, OVER 빨강, 엄격 🔒), [지난달에서 복사], 인라인 편집 | `GET/PUT …/budgets/{month}`, `POST …/copy-from/{src}` | VIEWER 이상 (편집은 OWNER) |
+| `/ledgers/{id}/budgets/{yyyy-mm}` 예산 | 예산 표·막대(WARN 노랑, OVER 빨강, 엄격 🔒), [지난달에서 복사], [예산 추가], [금액 수정] | `GET/PUT …/budgets/{month}`, `POST …/copy-from/{src}` | VIEWER 이상 (편집은 OWNER) |
 | `/ledgers/{id}/report?month=` 보고서 | 손익 꺾은선, 비용 도넛·순위표, 구성원 막대, 태그 표, 재무상태 표 | `GET …/report?month=` | VIEWER 이상 |
-| `/ledgers/{id}/settings` 설정 | [지갑] [계정과목] [구성원] [정기 거래] 탭 | `POST …/wallets`, `…/accounts`, `…/members`, `…/recurring-rules` | OWNER |
+| `/ledgers/{id}/settings` 설정 | [지갑] [계정과목] [구성원] [정기 거래] 탭, 정기 거래 목록·[중지] | `POST …/wallets`, `…/accounts`, `…/members`, `GET·POST …/recurring-rules`, `POST …/recurring-rules/{rid}/deactivate` | VIEWER 이상 읽기 전용 (변경 폼·버튼은 OWNER) |
 | `/admin` 관리자 | [시스템 계정] [정기 거래 지금 실행] [정합성 점검] | `POST /api/admin/accounts`, `POST /api/admin/recurring/run`, `GET /api/admin/integrity` | ADMIN |
 
 화면의 버튼 숨김은 편의 기능일 뿐입니다. 숨겨진 API를 직접 호출해도 권한 판정은 DB가 합니다(SC-11).
@@ -1148,22 +1148,39 @@ SERIALIZABLE도 이 경우를 막지만 실패 시 재시도 로직이 필요해
 
 **인덱스·RLS 전후 비교** (TEST-24~26)
 
-조건: `seed_perf.sql`로 전표 214,180개 / 분개 라인 428,360개 / 145MB, 가계부 1250 기준, 3회 측정 중앙값, 작성자 로컬 PostgreSQL 16.15(캐시가 데워진 상태).
+조건: `migrations/perf/seed_perf.sql`로 전표 216,088개 / 분개 라인 432,176개 / 185MB, 가계부 1,250개, PostgreSQL 16.15, `random_page_cost = 1.1`(0004_tuning), 5회 측정 중앙값(캐시가 데워진 상태). 측정 도구: `uv run python -m tests.explain_compare` — 앱이 보내는 SQL을 그대로 `EXPLAIN (ANALYZE, BUFFERS)` 한다. (2026-12-16 측정)
+
+가계부 1 (시드 가계부, 전표 약 2,680개 — 가장 큰 가계부)
 
 | 질의 | IDX-01 없음 | IDX-01 있음 |
 |---|---|---|
-| 전표 목록 첫 페이지 (QRY-25, 2026-01~11, 최신순 20개) | Parallel Seq Scan on journal_entry + top-N heapsort, **18.6ms**, 5,523 buffers | Bitmap Index Scan on idx_entry_ledger_date, **2.3ms**, 2,759 buffers |
-| 월 비용 대분류 집계 (QRY-31, 2026-10) | uq_entry_ledger 전체 인덱스 스캔, **10.5ms**, 2,656 buffers | Bitmap Index Scan on idx_entry_ledger_date, **0.44ms**, 427 buffers |
-| 키워드 "GS25" + 23개월 (QRY-26) | **5.4ms**, 1,627 buffers | **0.82ms**, 810 buffers |
+| QRY-25 전표 목록 첫 페이지 (2026-01~11, 최신순 20개) | Index Only Scan on uq_entry_reverses, Index Scan on uq_entry_ledger, **19.75ms**, 15,262 buffers | Bitmap Heap Scan, Bitmap Index Scan on idx_entry_ledger_date, Index Only Scan on uq_entry_reverses, **8.60ms**, 14,379 buffers |
+| QRY-31 월 비용 대분류 집계 (2026-10) | Index Scan on uq_entry_ledger, **4.25ms**, 2,123 buffers | Index Only Scan on idx_entry_ledger_date, **0.97ms**, 1,267 buffers |
+| QRY-26 키워드 'GS25' + 23개월 | Index Only Scan on uq_entry_reverses, Index Scan on uq_entry_ledger, **4.76ms**, 2,062 buffers | Bitmap Heap Scan, Bitmap Index Scan on idx_entry_ledger_date, Index Only Scan on uq_entry_reverses, **2.04ms**, 1,258 buffers |
 
-| 같은 질의를 | RLS 없음 (moa_audit) | RLS 적용 (moa_app, user 1250) |
+| 같은 질의를 | RLS 없음 (moa_audit) | RLS 적용 (moa_app, user 2) |
 |---|---|---|
-| 전표 목록 (QRY-25) | 3.2ms | 5.7ms |
-| 월 비용 집계 (QRY-31) | 0.55ms | 2.3ms |
+| QRY-25 전표 목록 첫 페이지 (2026-01~11, 최신순 20개) | 8.23ms | 9.62ms |
+| QRY-31 월 비용 대분류 집계 (2026-10) | 1.01ms | 1.48ms |
+
+perf 가계부 (전표 170개 — 보통 크기)
+
+| 질의 | IDX-01 없음 | IDX-01 있음 |
+|---|---|---|
+| QRY-25 전표 목록 첫 페이지 (2026-01~11, 최신순 20개) | Index Only Scan on uq_entry_reverses, Index Scan on uq_entry_ledger, **4.22ms**, 2,425 buffers | Index Only Scan on uq_entry_reverses, Index Scan on idx_entry_ledger_date, **1.02ms**, 1,277 buffers |
+| QRY-31 월 비용 대분류 집계 (2026-10) | Index Scan on uq_entry_ledger, **2.79ms**, 1,215 buffers | Index Only Scan on idx_entry_ledger_date, **0.23ms**, 218 buffers |
+| QRY-26 키워드 'GS25' + 23개월 | Index Only Scan on uq_entry_reverses, Index Scan on uq_entry_ledger, **2.73ms**, 1,145 buffers | Bitmap Heap Scan, Bitmap Index Scan on idx_entry_ledger_date, Index Only Scan on uq_entry_reverses, **0.35ms**, 318 buffers |
+
+| 같은 질의를 | RLS 없음 (moa_audit) | RLS 적용 (moa_app, user 1253) |
+|---|---|---|
+| QRY-25 전표 목록 첫 페이지 (2026-01~11, 최신순 20개) | 1.01ms | 1.33ms |
+| QRY-31 월 비용 대분류 집계 (2026-10) | 0.22ms | 0.46ms |
 
 - RLS 정책의 `ledger_id IN (SELECT my_ledger_ids(n))`은 실행 계획에 `hashed SubPlan`으로 붙습니다. 그래서 테이블마다 한 번만 계산되고 인덱스 사용은 그대로입니다.
-- 추가 비용은 질의당 약 2ms(조인하는 테이블 수만큼의 정책 평가)이고, 목표(10ms 미만) 안입니다.
-- 발표 때는 같은 스크립트로 시연 환경에서 다시 측정해 TEST 시트 "실제 결과"에 적습니다.
+- 추가 비용은 질의당 0.3~1.4ms이고, 모든 질의가 목표(10ms 미만) 안입니다.
+- 측정하면서 고친 것 (7단계)
+  - `random_page_cost` 기본값 4에서는 가계부 1의 목록이 `journal_line` 전체를 병렬 순차 스캔해 41ms가 걸렸습니다 → SSD 값 1.1(`0004_tuning.sql`)로 8.6ms.
+  - QRY-31(월 비용 집계)은 이번 달·지난달 CTE 2개였는데, RLS가 붙은 moa_app에서 지난달 쪽이 **모든 가계부가 함께 쓰는 시스템 계정**의 라인을 `idx_line_account`로 전부 훑고 RLS로 버리는 계획이 나와 54ms가 걸렸습니다 → "가계부·기간으로 먼저 좁힌 라인(MATERIALIZED CTE) → 계정과 묶기"로 바꿔 1.5ms. QRY-33(태그별)도 같은 이유로 60ms → 3ms.
 
 **검토했지만 만들지 않은 인덱스**
 
@@ -1174,9 +1191,10 @@ SERIALIZABLE도 이 경우를 막지만 실패 시 재시도 로직이 필요해
 ### 4.5 실행 환경과 초기화 절차
 
 - PostgreSQL 버전: **16** (로컬 검증 16.15). `UNIQUE NULLS NOT DISTINCT` 때문에 15 이상, `gen_random_uuid()` 때문에 13 이상이 필요하다.
-- 응용 프로그램: Python 3.12. 설치는 `pip install -r requirements.txt`다.
-  - 패키지: fastapi, uvicorn[standard], jinja2, itsdangerous, psycopg[binary,pool], argon2-cffi, httpx, pytest
-  - 검증한 버전: FastAPI 0.165, uvicorn 0.54, psycopg 3.3
+- 응용 프로그램: Python 3.12, 패키지 관리는 **uv**(`pyproject.toml` + `uv.lock`, `requirements.txt` 없음). 설치는 `uv sync`다.
+  - 패키지: fastapi, uvicorn[standard], jinja2, itsdangerous, psycopg[binary,pool], argon2-cffi / 개발: pytest, httpx2
+  - 검증한 버전: FastAPI 0.168, Starlette 1.10, psycopg 3.3, PostgreSQL 16.15
+- 가장 쉬운 실행: **Docker Compose** — `cp .env.example .env` → `docker compose up -d` (db: postgres:16 + app: FastAPI). 빈 볼륨이면 `docker/db/10-init.sh`가 `migrations/`를 번호 순서로 적용한다.
 - 환경변수 (`.env.example` 제공, `.env`는 git 제외)
 
   ```bash
@@ -1188,26 +1206,26 @@ SERIALIZABLE도 이 경우를 막지만 실패 시 재시도 로직이 필요해
   # 테스트 전용: MOA_TEST_MODE=1 → X-Moa-Fault(after_lines|unbalanced|after_reverse), X-Moa-Pause(<단계>:<초>) 헤더 허용
   ```
 
-- 계정·DB 생성 (superuser로 1회): `psql -d postgres -v owner_pw=… -v app_pw=… -v batch_pw=… -v audit_pw=… -f roles.sql`
-- 스키마 생성: `psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f schema.sql`
-  - 테이블 10, 트리거 8, RLS 정책 25, 보안 함수 5, GRANT가 만들어진다.
-- 초기 데이터: `psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f seed.sql`
-  - 사용자 5, 가계부 2, 계정 36, 전표 2,680 / 라인 5,360
-  - **시드 사용자 비밀번호는 모두 `moa1234!`**이고, 실제 argon2id 해시로 들어가 있어 바로 로그인할 수 있다.
-- 성능 비교용(선택): `psql -U moa_owner -d moa -f seed_perf.sql` (전표 약 21만, 로컬 약 4분)
+- Docker 없이 직접 만들 때
+  - 계정·DB 생성 (superuser로 1회): `psql -d postgres -v owner_pw=… -v app_pw=… -v batch_pw=… -v audit_pw=… -f migrations/0001_roles.sql`
+  - 스키마: `psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f migrations/0002_schema.sql` — 테이블 10, 트리거 8, RLS 정책 25, 보안 함수 5, GRANT
+  - 초기 데이터: `psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f migrations/0003_seed.sql` — 사용자 5, 가계부 2, 계정 36, 전표 2,680 / 라인 5,360. **시드 사용자 비밀번호는 모두 `moa1234!`**(argon2id 해시)
+  - 플래너 설정: `psql -U moa_owner -d moa -f migrations/0004_tuning.sql` (`random_page_cost = 1.1`)
+- 성능 비교용(선택): `psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f migrations/perf/seed_perf.sql` (전표 약 21.3만 추가, 로컬 약 3분)
 - 웹 서버 실행
-  - 개발: `uvicorn moa.main:app --reload --port 8000`
+  - 개발: `uv run uvicorn src.main:app --reload --port 8000`
     - 브라우저: http://localhost:8000 → `/signin`에서 `jimin@example.com` / `moa1234!`
     - API 문서: http://localhost:8000/docs (Swagger UI. 로그인 API를 먼저 호출하면 쿠키가 붙어 다른 API를 바로 시험할 수 있음)
-  - 운영 예: `uvicorn moa.main:app --host 0.0.0.0 --port 8000 --workers 2` (앞단 리버스 프록시에서 HTTPS 처리)
-- 정기 거래 cron: `10 0 * * * cd /srv/moa && python -m moa.jobs.recurring >> logs/recurring.log 2>&1`. 관리자 화면의 [지금 실행]도 같은 함수를 호출한다.
+  - 운영 예: `uv run uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 2` (앞단 리버스 프록시에서 HTTPS 처리)
+- 정기 거래 cron: `10 0 * * * cd /srv/moa && uv run python -m src.jobs.recurring >> logs/recurring.log 2>&1`. 관리자 화면의 [지금 실행]도 같은 함수를 호출한다.
 - 테스트
-  - API 테스트: `pytest tests/`. FastAPI `TestClient`로 로그인 쿠키를 받아 각 API를 호출하고, 응답 코드와 DB 상태를 확인한다.
-  - 동시성 시연: 서버를 `MOA_TEST_MODE=1 uvicorn moa.main:app`으로 띄운 뒤 `python tests/run_concurrent.py {cash|strict|amend <id>|double-submit|copy|recurring|cross-transfer}`를 실행한다. 사용자별로 로그인한 httpx 클라이언트들이 `threading.Barrier` 뒤에 동시에 요청을 보낸다.
-  - 권한·제약(앱 우회): `psql -U moa_app -d moa -f tests/violations_ledger.sql`, `tests/violations_budget.sql`
-  - 실행 계획: `psql -f tests/explain_list.sql`
+  - API 테스트: `uv run pytest` (72개). 테스트 전용 DB `moa_test`(`docker/db/20-test-db.sh`)를 세션마다 시드로 되돌린다.
+  - 동시성 시연: 서버를 `MOA_TEST_MODE=1 uv run uvicorn src.main:app`으로 띄운 뒤 `uv run python tests/run_concurrent.py {cash|strict|amend [id]|double-submit|copy|recurring|cross-transfer|all}`. 매번 새 가계부를 만들어 하므로 몇 번이든 다시 실행할 수 있다.
+  - 시연 리허설: 시드 직후 DB에서 `uv run python -m tests.demo_run` (SC-01 → SC-12를 HTTP로 실행하고 실제 값을 기록)
+  - 권한·제약(앱 우회): `psql -U moa_app -d moa -f tests/sql/violations_ledger.sql`, `tests/sql/violations_budget.sql`
+  - 실행 계획: `uv run python -m tests.explain_compare [--ledger 1] [--markdown]`
 - 세션 상태 확인(`pg_stat_activity`)은 다른 계정의 쿼리가 가려지므로 superuser나 `pg_monitor` 권한이 있는 계정으로 한다.
-- 처음부터 다시: `DROP DATABASE moa;` 뒤 위 절차를 반복한다. 시나리오 예시의 ID·금액은 이 절차 직후 SC-02 → SC-12 순서로 실행했을 때 기준이다. SC-01의 HTTP 흐름은 새 사용자로 따로 실행했다.
+- 처음부터 다시: `docker compose down -v && docker compose up -d` (또는 `DROP DATABASE moa;` 뒤 위 절차). 시나리오 예시의 ID·금액은 이 절차 직후 SC-02 → SC-12 순서로 실행했을 때 기준이다. SC-01의 HTTP 흐름은 새 사용자로 따로 실행했다.
 
 ---
 
@@ -1271,10 +1289,18 @@ SERIALIZABLE도 이 경우를 막지만 실패 시 재시도 로직이 필요해
 
 **제출 전 확인 목록**
 
-- [ ] ERD(`moa_erd.pdf`)의 테이블·컬럼 이름이 4.2 표, 명세서 Query 시트 "사용 테이블"과 같은가
-- [ ] 시연 환경에서 다시 실행한 결과로 예시의 전표 번호를 바꿨는가(롤백된 INSERT도 번호를 쓴다)
-- [ ] TEST 시트 "실제 결과"와 "통과 여부"를 채웠는가
-- [ ] 시연 서버가 `MOA_ENV=prod`(또는 `/docs` 꺼짐)이고 `MOA_TEST_MODE`가 꺼져 있는가. 장애 주입 시연(SC-09)은 테스트 모드 서버를 따로 띄워서 하는가
+- [x] ERD(`moa_erd.pdf`)의 테이블·컬럼 이름이 4.2 표, 명세서 Query 시트 "사용 테이블"과 같은가 — 구현 DB(`0002_schema.sql`)의 테이블 10개·컬럼과 대조함 (2026-12-16)
+- [x] 시연 환경에서 다시 실행한 결과로 전표 번호를 확인했는가 — 시연 리허설(`tests/demo_run.py`) 결과는 시연 시나리오 문서에 기록. 이 문서의 예시 값은 설계 단계 값으로 둠(3장 첫머리 참고)
+- [x] TEST 시트 "실제 결과"와 "통과 여부"를 채웠는가 — 30개 모두 통과 (2026-12-16)
+- [ ] 시연 서버가 `MOA_ENV=prod`(또는 `/docs` 꺼짐)이고 `MOA_TEST_MODE`가 꺼져 있는가. 장애 주입 시연(SC-09)은 테스트 모드 서버를 따로 띄워서 하는가 — 시연 당일 확인
+
+**구현하면서 이 문서와 달라진 점** (2026-12-16, 자세한 이유는 `docs/plan/` 단계별 문서)
+
+- 폴더·실행 명령: `moa/` → `src/`, `schema.sql` 등 → `migrations/000N_*.sql`, `pip`·`requirements.txt` → `uv`·`pyproject.toml`, Docker Compose 추가 (ADR 2026-12-16-02)
+- 동시성 도구는 시나리오마다 새 가계부를 만들어 실행하므로 `tests/fixtures/sc07.sql` 같은 준비 SQL이 필요 없다. 금액은 SC-07·08 예시와 같게 맞췄다.
+- 실행기 응답에 실패 목록 `failures`를 더했다. 정기 거래 목록·중지 API를 더했다(설정 화면용).
+- 설정 화면은 구성원 누구나 읽기 전용으로 볼 수 있다(변경은 OWNER). 예산 인라인 편집은 [금액 수정] 버튼으로 했다.
+- 성능: `0004_tuning.sql`(random_page_cost 1.1), QRY-31·33을 "가계부·기간으로 먼저 좁히기"로 바꿈(4.4절). 실서버 동시 요청 80건에서 연결 풀 대기로 503이 나던 문제를 고침(연결 차례를 이벤트 루프에서 기다림).
 
 **알려진 제약 / 다음 버전**
 

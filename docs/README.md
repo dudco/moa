@@ -26,6 +26,8 @@
   - 4단계 정정·검색·예산·보고서: [plan/2026-12-16-05-stage4-amend-search-budget-report.md](plan/2026-12-16-05-stage4-amend-search-budget-report.md)
   - 5단계 정기 거래·관리자: [plan/2026-12-16-06-stage5-recurring-admin.md](plan/2026-12-16-06-stage5-recurring-admin.md)
   - 6단계 화면: [plan/2026-12-16-07-stage6-screens.md](plan/2026-12-16-07-stage6-screens.md)
+  - 7단계 검증·성능·제출: [plan/2026-12-16-08-stage7-verify-perf-submit.md](plan/2026-12-16-08-stage7-verify-perf-submit.md)
+  - 최종 시연 대본: [plan/2026-12-16-09-demo-scenario.md](plan/2026-12-16-09-demo-scenario.md) (리허설 로그: [plan/2026-12-16-09-demo-rehearsal-log.md](plan/2026-12-16-09-demo-rehearsal-log.md))
 - ADR
   - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
   - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)

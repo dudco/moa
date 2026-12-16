@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from .config import get_settings
-from .errors import DbUnavailable, from_db_error
+from .errors import Busy, from_db_error
 
 Role = Literal["app", "batch", "audit"]
 Isolation = Literal["read committed", "repeatable read", "serializable"]
@@ -32,6 +32,10 @@ _pools: dict[Role, ConnectionPool] = {}
 _pools_lock = threading.Lock()      # 여러 스레드가 동시에 처음 connect()해도 풀은 하나씩
 
 
+POOL_SIZE = {"app": 10, "batch": 2, "audit": 2}
+POOL_TIMEOUT = 5.0                                 # 연결을 기다리는 최대 초
+
+
 def open_pools() -> None:
     with _pools_lock:
         _open_pools()
@@ -39,10 +43,10 @@ def open_pools() -> None:
 
 def _open_pools() -> None:
     s = get_settings()
-    for role, url, size in (("app", s.app_url, 10), ("batch", s.batch_url, 2), ("audit", s.audit_url, 2)):
+    for role, url in (("app", s.app_url), ("batch", s.batch_url), ("audit", s.audit_url)):
         if role not in _pools:
             _pools[role] = ConnectionPool(
-                url, min_size=1, max_size=size, open=True, timeout=5,
+                url, min_size=1, max_size=POOL_SIZE[role], open=True, timeout=POOL_TIMEOUT,
                 kwargs={"cursor_factory": RawCursor, "row_factory": dict_row, "autocommit": False},
                 check=ConnectionPool.check_connection,   # 끊긴 연결(pg_terminate_backend 등)은 버리고 새로
                 name=f"moa_{role}",
@@ -64,8 +68,8 @@ def connect(role: Role = "app") -> Iterator[psycopg.Connection]:
     try:
         with _pools[role].connection() as conn:
             yield conn
-    except PoolTimeout as e:
-        raise DbUnavailable(detail={"db": str(e)}) from e
+    except PoolTimeout as e:                       # 풀이 모두 사용 중 → 503 BUSY (Retry-After)
+        raise Busy(detail={"db": str(e)}) from e
 
 
 @contextmanager

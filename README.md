@@ -48,6 +48,27 @@ uv run pytest                                     # 호스트에서 (localhost:5
 docker compose exec app uv run --no-sync pytest   # 또는 app 컨테이너 안에서
 ```
 
+## 동시성·성능·시연 (7단계)
+
+```bash
+# 테스트 모드 서버(장애 주입·일시 정지 헤더 허용)를 따로 띄운다 — DB는 docker의 moa
+MOA_TEST_MODE=1 MOA_SECRET_KEY=demo-secret-0123456789abcdef0123456789 uv run uvicorn src.main:app --port 8001
+
+# 실서버 동시 요청 7종 (매번 새 가계부를 만들어 실행, 기대와 다르면 종료 코드 1)
+MOA_URL=http://localhost:8001 uv run python tests/run_concurrent.py all
+
+# 시연 리허설: 시드 직후 DB에서 SC-01 → SC-12를 HTTP로 실행하고 실제 값을 출력 (한 번만)
+MOA_URL=http://localhost:8001 uv run python -m tests.demo_run > demo_log.md
+
+# 성능 비교: 대량 데이터(약 3분) → 인덱스·RLS 전후 EXPLAIN
+docker compose exec -T db psql -U moa_owner -d moa -v ON_ERROR_STOP=1 -f - < migrations/perf/seed_perf.sql
+uv run python -m tests.explain_compare --ledger 1 --markdown
+```
+
+- 이미 있던 DB 볼륨에는 `migrations/0004_tuning.sql`이 자동으로 들어가지 않는다. 한 번 실행:
+  `docker compose exec -T db psql -U moa_owner -d moa -f - < migrations/0004_tuning.sql`
+- 시연 대본: [docs/plan/2026-12-16-09-demo-scenario.md](docs/plan/2026-12-16-09-demo-scenario.md)
+
 ## 정기 거래 배치
 
 ```bash

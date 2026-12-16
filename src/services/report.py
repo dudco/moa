@@ -65,38 +65,41 @@ def get_pnl_trend(cur: psycopg.Cursor, ledger_id: int, from_month: date, to_mont
 
 
 def get_expense_breakdown(cur: psycopg.Cursor, ledger_id: int, month: date) -> list[dict]:
-    """FUNC-28 (QRY-31): 비용 대분류별 금액·건수·비중·전월 대비·순위."""
+    """FUNC-28 (QRY-31): 비용 대분류별 금액·건수·비중·전월 대비·순위.
+
+    이번 달과 지난달을 한 번의 범위 스캔(IDX-01)으로 좁힌 뒤(MATERIALIZED) 계정과 묶는다. 계정 쪽에서
+    시작하면 시스템 계정은 모든 가계부가 함께 쓰므로 idx_line_account로 전 가계부의 라인을 훑고 RLS로
+    버리는 계획이 나와, 전표 21만 건에서 moa_app만 45ms가 걸렸다(7단계 측정, 고친 뒤 약 2ms).
+    """
     rows = cur.execute(
-        "WITH cur AS (\n"
+        "WITH x AS MATERIALIZED (            -- 가계부·기간(지난달 1일 ~ 이번 달 말)으로 먼저 좁힌 라인\n"
+        "    SELECT l.account_id, e.entry_id, e.entry_date, l.debit - l.credit AS amt\n"
+        "    FROM journal_entry e\n"
+        "    JOIN journal_line l ON l.entry_id = e.entry_id\n"
+        "    WHERE e.ledger_id = $1\n"
+        "      AND e.entry_date >= ($2::date - INTERVAL '1 month')::date\n"
+        "      AND e.entry_date <  ($2::date + INTERVAL '1 month')::date\n"
+        "), m AS (\n"
         "    SELECT COALESCE(a.parent_id, a.account_id) AS top_id,\n"
-        "           SUM(l.debit - l.credit) AS amt, COUNT(DISTINCT e.entry_id) AS cnt\n"
-        "    FROM journal_entry e\n"
-        "    JOIN journal_line l ON l.entry_id = e.entry_id\n"
-        "    JOIN account a      ON a.account_id = l.account_id\n"
-        "    WHERE e.ledger_id = $1 AND a.account_type = 'EXPENSE'\n"
-        "      AND e.entry_date >= $2 AND e.entry_date < ($2::date + INTERVAL '1 month')\n"
-        "    GROUP BY 1\n"
-        "), prev AS (\n"
-        "    SELECT COALESCE(a.parent_id, a.account_id) AS top_id, SUM(l.debit - l.credit) AS amt\n"
-        "    FROM journal_entry e\n"
-        "    JOIN journal_line l ON l.entry_id = e.entry_id\n"
-        "    JOIN account a      ON a.account_id = l.account_id\n"
-        "    WHERE e.ledger_id = $1 AND a.account_type = 'EXPENSE'\n"
-        "      AND e.entry_date >= ($2::date - INTERVAL '1 month') AND e.entry_date < $2\n"
+        "           SUM(x.amt) FILTER (WHERE x.entry_date >= $2)                AS amt,\n"
+        "           COUNT(DISTINCT x.entry_id) FILTER (WHERE x.entry_date >= $2) AS cnt,\n"
+        "           COALESCE(SUM(x.amt) FILTER (WHERE x.entry_date < $2), 0)    AS prev_amt\n"
+        "    FROM x\n"
+        "    JOIN account a ON a.account_id = x.account_id\n"
+        "    WHERE a.account_type = 'EXPENSE'\n"
         "    GROUP BY 1\n"
         ")\n"
-        "SELECT RANK() OVER (ORDER BY cur.amt DESC)              AS rank,\n"
-        "       p.name                                           AS account_name,\n"
-        "       cur.cnt,\n"
-        "       cur.amt,\n"
-        "       ROUND(100.0 * cur.amt / SUM(cur.amt) OVER (), 1) AS share_pct,\n"
-        "       COALESCE(prev.amt, 0)                            AS prev_amt,\n"
-        "       cur.amt - COALESCE(prev.amt, 0)                  AS diff\n"
-        "FROM cur\n"
-        "JOIN account p  ON p.account_id = cur.top_id\n"
-        "LEFT JOIN prev  ON prev.top_id = cur.top_id\n"
-        "WHERE cur.amt <> 0\n"
-        "ORDER BY cur.amt DESC",
+        "SELECT RANK() OVER (ORDER BY m.amt DESC)              AS rank,\n"
+        "       p.name                                         AS account_name,\n"
+        "       m.cnt,\n"
+        "       m.amt,\n"
+        "       ROUND(100.0 * m.amt / SUM(m.amt) OVER (), 1)  AS share_pct,\n"
+        "       m.prev_amt,\n"
+        "       m.amt - m.prev_amt                            AS diff\n"
+        "FROM m\n"
+        "JOIN account p ON p.account_id = m.top_id\n"
+        "WHERE m.amt <> 0\n"
+        "ORDER BY m.amt DESC",
         [ledger_id, month],
     ).fetchall()
     return [{"rank": r["rank"], "account": r["account_name"], "entries": r["cnt"], "amount": int(r["amt"]),
@@ -133,20 +136,24 @@ def get_member_spending(cur: psycopg.Cursor, ledger_id: int, month: date) -> lis
 
 
 def get_tag_spending(cur: psycopg.Cursor, ledger_id: int, from_date: date, to_date: date) -> list[dict]:
-    """FUNC-30 (QRY-33): 태그별 지출."""
+    """FUNC-30 (QRY-33): 태그별 지출. 가계부·기간으로 먼저 좁힌 뒤 태그·계정과 묶는다(QRY-31과 같은 이유)."""
     rows = cur.execute(
+        "WITH x AS MATERIALIZED (\n"
+        "    SELECT et.tag_id, e.entry_id, e.entry_date, l.account_id, l.debit - l.credit AS amt\n"
+        "    FROM journal_entry e\n"
+        "    JOIN entry_tag et   ON et.entry_id = e.entry_id\n"
+        "    JOIN journal_line l ON l.entry_id = e.entry_id\n"
+        "    WHERE e.ledger_id = $1 AND e.entry_date BETWEEN $2 AND $3\n"
+        ")\n"
         "SELECT g.name                    AS tag,\n"
-        "       COUNT(DISTINCT e.entry_id) AS cnt,\n"
-        "       SUM(l.debit - l.credit)   AS total,\n"
-        "       MIN(e.entry_date)         AS first_date,\n"
-        "       MAX(e.entry_date)         AS last_date\n"
-        "FROM tag g\n"
-        "JOIN entry_tag et   ON et.tag_id = g.tag_id\n"
-        "JOIN journal_entry e ON e.entry_id = et.entry_id\n"
-        "JOIN journal_line l  ON l.entry_id = e.entry_id\n"
-        "JOIN account a       ON a.account_id = l.account_id\n"
+        "       COUNT(DISTINCT x.entry_id) AS cnt,\n"
+        "       SUM(x.amt)                AS total,\n"
+        "       MIN(x.entry_date)         AS first_date,\n"
+        "       MAX(x.entry_date)         AS last_date\n"
+        "FROM x\n"
+        "JOIN tag g     ON g.tag_id = x.tag_id\n"
+        "JOIN account a ON a.account_id = x.account_id\n"
         "WHERE g.ledger_id = $1 AND a.account_type = 'EXPENSE'\n"
-        "  AND e.entry_date BETWEEN $2 AND $3\n"
         "GROUP BY g.tag_id, g.name\n"
         "ORDER BY total DESC",
         [ledger_id, from_date, to_date],

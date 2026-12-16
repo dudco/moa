@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import asyncio
+import weakref
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
 import psycopg
 from fastapi import Depends, Path, Request
+from fastapi.concurrency import run_in_threadpool
 
 from .. import db
-from ..errors import NotAMember, NotAuthenticated
+from ..errors import Busy, NotAMember, NotAuthenticated
 from ..services.auth import get_member_role
 
 SESSION_KEYS = ("uid", "name", "role")
@@ -27,10 +30,41 @@ class SessionUser:
         return self.system_role == "ADMIN"
 
 
-def get_conn() -> Iterator[psycopg.Connection]:
-    """요청 하나에 moa_app 연결 하나 (동기 의존성 → 스레드 풀에서 실행)."""
-    with db.connect("app") as conn:
-        yield conn
+_gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _gate() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    gate = _gates.get(loop)
+    if gate is None:
+        gate = _gates[loop] = asyncio.Semaphore(db.POOL_SIZE["app"])
+    return gate
+
+
+async def get_conn() -> AsyncIterator[psycopg.Connection]:
+    """요청 하나에 moa_app 연결 하나.
+
+    연결 차례를 이벤트 루프의 세마포어(크기 = 풀 크기)에서 기다린다. 동기 의존성으로 풀을 기다리면
+    대기 요청들이 스레드 풀(40개)을 모두 차지해, 연결을 가진 요청이 끝날 스레드를 못 얻는 기아가 생긴다
+    (동시 이체 80건에서 503 발생 → 7단계에서 수정).
+    """
+    gate = _gate()
+    try:
+        await asyncio.wait_for(gate.acquire(), db.POOL_TIMEOUT)
+    except TimeoutError:
+        raise Busy(detail={"db": f"연결 대기 {db.POOL_TIMEOUT:g}초 초과"}) from None
+    try:
+        cm = db.connect("app")
+        conn = await run_in_threadpool(cm.__enter__)
+        try:
+            yield conn
+        except BaseException as e:
+            if not await run_in_threadpool(cm.__exit__, type(e), e, e.__traceback__):
+                raise
+        else:
+            await run_in_threadpool(cm.__exit__, None, None, None)
+    finally:
+        gate.release()
 
 
 def current_user(request: Request) -> SessionUser:
