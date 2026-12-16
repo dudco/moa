@@ -61,7 +61,7 @@ async function load() {
   document.getElementById("cancel").onclick = async () => {
     if (!confirm(`전표 #${entryId}를 취소할까요? 원 전표는 남고 차변·대변을 뒤집은 역분개 전표가 추가됩니다.`)) return;
     try {
-      const r = await api("POST", L(`/entries/${entryId}/cancel`), undefined, { "Idempotency-Key": crypto.randomUUID() });
+      const r = await api("POST", L(`/entries/${entryId}/cancel`), undefined, { "Idempotency-Key": MOA.uuid() });
       MOA.toast(`역분개 #${r.reversal_entry_id} 저장 · ` + r.balances.map((b) => `${b.name} ${won(b.balance)}원`).join(" · "));
     } catch (err) { MOA.showError(err); }
     load();

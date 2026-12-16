@@ -24,6 +24,13 @@ const MOA = (() => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   };
 
+  // --- Idempotency-Key ------------------------------------------------------
+  // crypto.randomUUID는 보안 컨텍스트(https·localhost)에서만 있다. http로 배포하면 없으므로
+  // 어디서나 쓸 수 있는 getRandomValues로 UUID v4를 만든다.
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+    : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+        (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+
   // --- 토스트 ----------------------------------------------------------------
   function toast(msg, type = "") {
     let box = document.getElementById("toasts");
@@ -113,8 +120,7 @@ const MOA = (() => {
     try { acc = await loadAccounts(true); } catch (e) { return showError(e); }
     const init = opts.initial || {};
     let kind = init.kind || opts.kind || "EXPENSE";
-    const idemKey = (crypto.randomUUID && crypto.randomUUID()) ||
-      "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (Math.random() * 16) >> (c / 4)).toString(16));
+    const idemKey = uuid();
     let tags = [...(init.tags || [])];
     let rendered = false;
 
@@ -251,6 +257,6 @@ const MOA = (() => {
       <div class="bar ${b.status}"><span style="width:${pct}%"></span></div></div>`;
   }
 
-  return { ledgerId, role, esc, won, KIND, ROLE, WALLET, today, monthOf, addMonth, toast, api, L, showError,
+  return { ledgerId, role, uuid, esc, won, KIND, ROLE, WALLET, today, monthOf, addMonth, toast, api, L, showError,
            signout, loadAccounts, categoryOptions, walletOptions, openEntryModal, budgetBar, ApiError };
 })();
