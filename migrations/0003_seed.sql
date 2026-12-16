@@ -5889,10 +5889,14 @@ FROM (VALUES
 JOIN tag t ON t.ledger_id = 1 AND t.name = v.name;
 
 -- IDENTITY 다음 값 맞추기
-SELECT setval(pg_get_serial_sequence('app_user', 'user_id'), (SELECT max(user_id) FROM app_user));
-SELECT setval(pg_get_serial_sequence('ledger', 'ledger_id'), (SELECT max(ledger_id) FROM ledger));
-SELECT setval(pg_get_serial_sequence('account', 'account_id'), (SELECT max(account_id) FROM account));
-SELECT setval(pg_get_serial_sequence('journal_entry', 'entry_id'), (SELECT max(entry_id) FROM journal_entry));
-SELECT setval(pg_get_serial_sequence('recurring_rule', 'recurring_id'), (SELECT max(recurring_id) FROM recurring_rule));
+DO $$
+BEGIN
+    PERFORM setval(pg_get_serial_sequence('app_user', 'user_id'), (SELECT max(user_id) FROM app_user));
+    PERFORM setval(pg_get_serial_sequence('ledger', 'ledger_id'), (SELECT max(ledger_id) FROM ledger));
+    PERFORM setval(pg_get_serial_sequence('account', 'account_id'), (SELECT max(account_id) FROM account));
+    PERFORM setval(pg_get_serial_sequence('journal_entry', 'entry_id'), (SELECT max(entry_id) FROM journal_entry));
+    PERFORM setval(pg_get_serial_sequence('recurring_rule', 'recurring_id'), (SELECT max(recurring_id) FROM recurring_rule));
+END
+$$;
 
 COMMIT;

@@ -32,8 +32,15 @@ docker compose exec -T db psql -U moa_app -d moa < tests/sql/violations_budget.s
 
 ```bash
 uv sync
-uv run uvicorn src.main:app --reload --port 8000
-uv run pytest
+uv run uvicorn src.main:app --reload --port 8000   # http://localhost:8000/docs
+```
+
+## 테스트
+
+```bash
+docker compose up -d db                           # 시드가 들어간 DB가 필요
+uv run pytest                                     # 호스트에서
+docker compose exec app uv run --no-sync pytest   # 또는 app 컨테이너 안에서
 ```
 
 ## 시드 다시 만들기

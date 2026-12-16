@@ -39,7 +39,9 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 │   └─ perf/seed_perf.sql   전표 약 21만 (성능 비교용, 선택. 번호 순서에 넣지 않음)
 ├─ src/                 앱 코드 (저장소 루트에서 `src.main:app`으로 실행)
 │   ├─ main.py          앱 생성, SessionMiddleware, 예외 핸들러 (FUNC-37)
+│   ├─ config.py        환경변수 설정
 │   ├─ db.py            연결 풀 3개, transaction() (FUNC-03)
+│   ├─ errors.py        앱 예외, DB 오류(SQLSTATE·제약 이름) → 앱 예외
 │   ├─ api/             deps.py (FUNC-36) · auth · ledgers · entries · budgets · reports · admin
 │   ├─ services/        auth · ledger · account · ledger_rules · journal · budget · report · recurring · admin
 │   ├─ jobs/recurring.py   cron 배치 진입점 (FUNC-32)

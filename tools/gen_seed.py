@@ -298,10 +298,11 @@ def main():
     w(",\n".join(f"  ({eid}, {q(t)})" for eid, t in tag_links))
     w("\n) AS v(entry_id, name)\nJOIN tag t ON t.ledger_id = 1 AND t.name = v.name;\n\n")
 
-    w("-- IDENTITY 다음 값 맞추기\n")
+    w("-- IDENTITY 다음 값 맞추기\nDO $$\nBEGIN\n")
     for tbl, col in (("app_user", "user_id"), ("ledger", "ledger_id"), ("account", "account_id"),
                      ("journal_entry", "entry_id"), ("recurring_rule", "recurring_id")):
-        w(f"SELECT setval(pg_get_serial_sequence('{tbl}', '{col}'), (SELECT max({col}) FROM {tbl}));\n")
+        w(f"    PERFORM setval(pg_get_serial_sequence('{tbl}', '{col}'), (SELECT max({col}) FROM {tbl}));\n")
+    w("END\n$$;\n")
     w("\nCOMMIT;\n")
 
 
