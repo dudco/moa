@@ -23,6 +23,7 @@
   - 1단계 DB 스키마: [plan/2026-12-16-02-stage1-db-schema.md](plan/2026-12-16-02-stage1-db-schema.md)
   - 2단계 백엔드 골격: [plan/2026-12-16-03-stage2-backend-skeleton.md](plan/2026-12-16-03-stage2-backend-skeleton.md)
   - 3단계 가계부·계정·전표 기록: [plan/2026-12-16-04-stage3-ledger-entry-api.md](plan/2026-12-16-04-stage3-ledger-entry-api.md)
+  - 4단계 정정·검색·예산·보고서: [plan/2026-12-16-05-stage4-amend-search-budget-report.md](plan/2026-12-16-05-stage4-amend-search-budget-report.md)
 - ADR
   - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
   - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)

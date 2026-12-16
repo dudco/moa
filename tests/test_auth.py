@@ -93,9 +93,15 @@ def test_form_post_is_rejected(client):
 
 
 def test_list_ledgers_shows_only_my_ledgers(make_client):
-    """RLS: 지민은 가계부 1(OWNER)만, 민호는 가계부 2만, 하늘은 가계부 1(VIEWER)만 본다."""
-    jimin = make_client(JIMIN).get("/api/ledgers").json()
-    assert [(l["ledger_id"], l["role"]) for l in jimin] == [(1, "OWNER")]
-    assert jimin[0]["member_count"] == 3
-    assert [(l["ledger_id"], l["role"]) for l in make_client(MINHO).get("/api/ledgers").json()] == [(2, "OWNER")]
-    assert [(l["ledger_id"], l["role"]) for l in make_client(HANEUL).get("/api/ledgers").json()] == [(1, "VIEWER")]
+    """RLS: 시드 가계부 중 지민은 1(OWNER)만, 민호는 2만, 하늘은 1(VIEWER)만 본다.
+
+    (다른 테스트가 fresh_ledger로 만든 가계부는 빼고 본다)
+    """
+    def seed(email):
+        return [(x["ledger_id"], x["role"]) for x in make_client(email).get("/api/ledgers").json()
+                if x["ledger_id"] <= 2]
+
+    assert seed(JIMIN) == [(1, "OWNER")]
+    assert make_client(JIMIN).get("/api/ledgers").json()[0]["member_count"] == 3
+    assert seed(MINHO) == [(2, "OWNER")]
+    assert seed(HANEUL) == [(1, "VIEWER")]

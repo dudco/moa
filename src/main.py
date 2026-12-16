@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db
-from .api import accounts, auth, entries, ledgers
+from .api import accounts, auth, budgets, entries, ledgers
 from .config import get_settings
 from .errors import AppError, ValidationFailed
 
@@ -57,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(ledgers.router)
     app.include_router(accounts.router)
     app.include_router(entries.router)
+    app.include_router(budgets.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
