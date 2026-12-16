@@ -1,0 +1,30 @@
+[project]
+name = "moa"
+version = "0.1.0"
+description = "MOA: 복식부기 원장 기반 공유 가계부·예산 관리 시스템"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "jinja2>=3.1",
+    "itsdangerous>=2.2",
+    "psycopg[binary,pool]>=3.2",
+    "argon2-cffi>=23.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+]
+
+[build-system]
+requires = ["uv_build>=0.8"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "moa"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

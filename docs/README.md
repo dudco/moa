@@ -20,4 +20,6 @@
 
 - 스펙: [spec/2026-12-16-01-implementation-spec.md](spec/2026-12-16-01-implementation-spec.md)
 - 로드맵: [plan/2026-12-16-01-roadmap.md](plan/2026-12-16-01-roadmap.md)
-- ADR: [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
+- ADR
+  - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
+  - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)

@@ -19,24 +19,25 @@
 | DBMS | PostgreSQL 16 | `UNIQUE NULLS NOT DISTINCT` 때문에 15 이상 필수 |
 | DB 계정 | moa_owner / moa_app / moa_batch / moa_audit | `roles.sql` |
 | 백엔드 | Python 3.12, FastAPI, uvicorn, psycopg 3 + psycopg_pool, argon2-cffi, itsdangerous | 동기 `def` 엔드포인트(요청마다 별도 DB 세션) |
+| 패키지 관리 | uv (`pyproject.toml` + `uv.lock`) | requirements.txt 대신. ADR 2026-12-16-02 |
 | 프론트엔드 | Jinja2 + 바닐라 JS `fetch` + Chart.js | ADR 2026-12-16-01 채택 |
 | 테스트 | pytest + FastAPI `TestClient`, `tests/run_concurrent.py`(httpx + Barrier), psql 위반 스크립트 | |
 
 ## 3. 산출물과 디렉터리 구조
 
-시나리오 4.1·4.5와 Function 시트 "소스 파일" 열을 그대로 따른다.
+시나리오 4.1·4.5와 Function 시트 "소스 파일" 열을 따르되, 폴더 이름은 ADR 2026-12-16-02에 따라 `db/` → `migrations/`, `moa/` → `src/moa/`로 바꾼다. 설계 문서의 `moa/services/auth.py`는 `src/moa/services/auth.py`로 읽는다.
 
 ```
 moa/                    (git 저장소, ~/Desktop/study/moa)
 ├─ docs/
 │   ├─ moa_spec.xlsx, moa_user-scenario.md, moa_erd.pdf   설계 문서 (정본)
 │   └─ spec/ · plan/ · adr/  (파일명 YYYY-MM-DD-NN-제목.md)
-├─ db/
-│   ├─ roles.sql        DB·계정 4개 생성 (superuser 1회)
-│   ├─ schema.sql       테이블 10 · 트리거 8 · RLS 정책 25 · 보안 함수 5 · GRANT · 인덱스
-│   ├─ seed.sql         사용자 5 · 가계부 2 · 계정 36 · 전표 2,680 / 라인 5,360
-│   └─ seed_perf.sql    전표 약 21만 (성능 비교용, 선택)
-├─ moa/
+├─ migrations/          psql로 번호 순서대로 실행 (ON_ERROR_STOP=1)
+│   ├─ 0001_roles.sql   DB·계정 4개 생성 (superuser 1회)
+│   ├─ 0002_schema.sql  테이블 10 · 트리거 8 · RLS 정책 25 · 보안 함수 5 · GRANT · 인덱스
+│   ├─ 0003_seed.sql    사용자 5 · 가계부 2 · 계정 36 · 전표 2,680 / 라인 5,360
+│   └─ perf/seed_perf.sql   전표 약 21만 (성능 비교용, 선택. 번호 순서에 넣지 않음)
+├─ src/moa/             파이썬 패키지 (uv src 레이아웃, import 이름은 moa)
 │   ├─ main.py          앱 생성, SessionMiddleware, 예외 핸들러 (FUNC-37)
 │   ├─ db.py            연결 풀 3개, transaction() (FUNC-03)
 │   ├─ api/             deps.py (FUNC-36) · auth · ledgers · entries · budgets · reports · admin
@@ -44,7 +45,8 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 │   ├─ jobs/recurring.py   cron 배치 진입점 (FUNC-32)
 │   ├─ pages.py, templates/, static/   Jinja2 화면 (ADR 2026-12-16-01)
 ├─ tests/               pytest, run_concurrent.py, violations_*.sql, explain_list.sql
-├─ requirements.txt, .env.example, README.md
+├─ pyproject.toml, uv.lock, .python-version   uv로 의존성 관리 (ADR 2026-12-16-02)
+├─ .env.example, README.md
 ```
 
 ## 4. 구현 범위 (기능 → 요구사항 → 시나리오)
@@ -101,6 +103,6 @@ moa/                    (git 저장소, ~/Desktop/study/moa)
 
 ## 8. 완료 기준
 
-- `db/` 스크립트로 빈 DB에서 재현 가능(REQ-21, TEST-28).
+- `uv sync` 후 `migrations/` 스크립트로 빈 DB에서 재현 가능(REQ-21, TEST-28).
 - TEST-01 ~ TEST-30을 실행하고 명세서 Test 시트의 "실제 결과·통과 여부"를 채울 수 있다.
 - 브라우저에서 SC-01 ~ SC-12를 시나리오 예시대로 재생할 수 있다.
