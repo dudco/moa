@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,11 +11,12 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db
-from .api import auth, ledgers
+from .api import accounts, auth, entries, ledgers
 from .config import get_settings
 from .errors import AppError, ValidationFailed
 
 SESSION_MAX_AGE = 7 * 24 * 60 * 60  # 7일
+log = logging.getLogger("moa")
 
 
 @asynccontextmanager
@@ -53,6 +55,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(ledgers.router)
+    app.include_router(accounts.router)
+    app.include_router(entries.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
@@ -79,6 +83,7 @@ def translate_error(request: Request, exc: Exception) -> JSONResponse:
             for err in exc.errors()
         ])
     if not isinstance(exc, AppError):
+        log.exception("처리하지 못한 예외: %s %s", request.method, request.url.path, exc_info=exc)
         exc = AppError()  # 처리하지 못한 예외는 내부 정보 없이 500
     return error_response(exc.status, exc.code, exc.message, exc.detail, exc.headers)
 

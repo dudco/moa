@@ -83,6 +83,10 @@ class Duplicate(AppError):
     status, code, message = 409, "DUPLICATE", "이미 있는 항목입니다"
 
 
+class AlreadyMember(AppError):
+    status, code, message = 409, "ALREADY_MEMBER", "이미 이 가계부의 구성원입니다"
+
+
 # --- 422 -------------------------------------------------------------------
 class ValidationFailed(AppError):
     status, code, message = 422, "VALIDATION_ERROR", "입력값을 확인하세요"
@@ -105,6 +109,11 @@ class InvalidAccount(AppError):
 
 
 # --- 500 / 503 -------------------------------------------------------------
+class FaultInjected(AppError):
+    """테스트 모드 장애 주입 (X-Moa-Fault: after_lines 등)."""
+    status, code = 500, "FAULT_INJECTED"
+
+
 class IsolationGuard(AppError):
     status, code, message = 500, "ISOLATION_GUARD", "서버 설정 오류: 지출 기록의 격리 수준이 올바르지 않습니다"
 
@@ -132,15 +141,23 @@ _TRIGGER_MESSAGES = {
     "line_account_scope", "line_account_active", "line_equity",
 }
 
-_BY_CONSTRAINT: dict[str, type[AppError]] = {
-    "ck_account_balance": InsufficientBalance,
-    "strict_budget": BudgetExceeded,
-    "entry_balanced": Unbalanced,
-    "entry_shape": InvalidEntry,
-    "reversal_mirror": InvalidEntry,
-    "ck_tag_name": InvalidTag,
-    "uq_entry_reverses": AlreadyAmended,
-    "uq_user_email_lower": EmailAlreadyExists,
+# 제약 이름 → (앱 예외, 고정 문구). 문구가 None이면 예외 클래스 기본 문구(트리거 제약은 DB 문구)
+_BY_CONSTRAINT: dict[str, tuple[type[AppError], str | None]] = {
+    "ck_account_balance": (InsufficientBalance, None),
+    "strict_budget": (BudgetExceeded, None),
+    "entry_balanced": (Unbalanced, None),
+    "entry_shape": (InvalidEntry, None),
+    "reversal_mirror": (InvalidEntry, None),
+    "ck_tag_name": (InvalidTag, None),
+    "uq_entry_reverses": (AlreadyAmended, None),
+    "uq_user_email_lower": (EmailAlreadyExists, None),
+    "ledger_member_pkey": (AlreadyMember, None),
+    "uq_account_name": (Duplicate, "같은 이름의 계정이 이미 있습니다"),
+    "uq_tag_name": (Duplicate, "같은 이름의 태그가 이미 있습니다"),
+    "fk_account_parent": (ValidationFailed, "상위 계정이 없거나 유형이 다릅니다"),
+    "fk_budget_account": (ValidationFailed, "예산은 비용 계정에만 설정할 수 있습니다"),
+    "ck_ledger_name": (ValidationFailed, "이름을 입력하세요"),
+    "ck_account_name": (ValidationFailed, "이름을 입력하세요"),
 }
 
 
@@ -160,11 +177,11 @@ def from_db_error(e: psycopg.Error) -> AppError:
     if isinstance(e, pg.QueryCanceled):                                 # 57014 statement_timeout
         return ReportTimeout(detail=detail)
     if isinstance(e, pg.ObjectNotInPrerequisiteState) and constraint == "isolation_guard":  # 55000
-        return IsolationGuard(detail=detail)
+        return IsolationGuard(db_msg, detail=detail, constraint=constraint)
     if isinstance(e, (pg.UniqueViolation, pg.CheckViolation, pg.ForeignKeyViolation,
                       pg.NotNullViolation, pg.RestrictViolation)):
-        cls = _BY_CONSTRAINT.get(constraint or "")
-        message = db_msg if constraint in _TRIGGER_MESSAGES else None
+        cls, fixed = _BY_CONSTRAINT.get(constraint or "", (None, None))
+        message = db_msg if constraint in _TRIGGER_MESSAGES else fixed
         if cls is not None:
             return cls(message, detail=detail, constraint=constraint)
         if isinstance(e, pg.UniqueViolation):

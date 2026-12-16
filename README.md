@@ -37,9 +37,13 @@ uv run uvicorn src.main:app --reload --port 8000   # http://localhost:8000/docs
 
 ## 테스트
 
+테스트는 개발용 `moa`가 아니라 테스트 전용 DB `moa_test`에서 돈다. pytest가 시작할 때마다 시드 상태로 되돌린다.
+
 ```bash
-docker compose up -d db                           # 시드가 들어간 DB가 필요
-uv run pytest                                     # 호스트에서
+docker compose up -d db                           # 볼륨을 새로 만들면 moa_test도 함께 생김
+# 이미 있던 볼륨이면 한 번만:
+docker compose exec db bash /docker-entrypoint-initdb.d/20-test-db.sh
+uv run pytest                                     # 호스트에서 (localhost:5432/moa_test)
 docker compose exec app uv run --no-sync pytest   # 또는 app 컨테이너 안에서
 ```
 

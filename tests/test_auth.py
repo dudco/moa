@@ -73,7 +73,8 @@ def test_session_cookie_tamper_and_signout(make_client):
     assert c.get("/api/ledgers").status_code == 200
 
     tampered = make_client()
-    tampered.cookies.set("moa_session", copied[:-1] + ("A" if copied[-1] != "A" else "B"))
+    # 마지막 글자는 base64 패딩 비트만 바뀔 수 있어(같은 바이트) 첫 글자(페이로드)를 바꾼다
+    tampered.cookies.set("moa_session", ("A" if copied[0] != "A" else "B") + copied[1:])
     assert tampered.get("/api/ledgers").status_code == 401
 
     assert c.post("/api/auth/signout").status_code == 204
