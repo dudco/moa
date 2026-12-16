@@ -1,0 +1,23 @@
+# docs
+
+설계 문서 정본: `moa_spec.xlsx`(명세서), `moa_user-scenario.md`(사용자 시나리오), `moa_erd.pdf`(ERD).
+
+| 폴더 | 내용 |
+|---|---|
+| `spec/` | 구현 스펙. 무엇을 만드는가 |
+| `plan/` | 실행 계획. 어떤 순서로 만드는가 (단계별 세부 계획 포함) |
+| `adr/` | 설계 결정 기록(Architecture Decision Record). 왜 그렇게 정했는가 |
+
+## 파일 이름 규칙
+
+`YYYY-MM-DD-NN-제목.md` — 작성일 + 그날의 일련번호(01부터) + 영문 kebab-case 제목.
+
+- 예: `plan/2026-12-16-01-roadmap.md`, `plan/2026-12-17-01-stage1-db-schema.md`
+- 문서는 덮어쓰기보다 새 번호로 추가한다. 이전 문서를 대체하면 새 문서 머리에 `대체: <이전 파일>`을, 이전 문서 머리에 `대체됨: <새 파일>`을 적는다.
+- 단계(plan 0~7단계)를 시작할 때 그 단계의 세부 계획을 `plan/`에 새 파일로 만들고, 끝나면 로드맵의 진행 기록에 한 줄 남긴다.
+
+## 현재 문서
+
+- 스펙: [spec/2026-12-16-01-implementation-spec.md](spec/2026-12-16-01-implementation-spec.md)
+- 로드맵: [plan/2026-12-16-01-roadmap.md](plan/2026-12-16-01-roadmap.md)
+- ADR: [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
