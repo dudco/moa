@@ -1,7 +1,7 @@
 # docs
 
 설계 문서 정본: `moa_spec.xlsx`(명세서), `moa_user-scenario.md`(사용자 시나리오), `moa_erd.pdf`(ERD).
-최종 발표 자료: `moa_presentation.pptx` (14~21번 슬라이드에 시연 영상 포함).
+최종 발표 자료: `moa_presentation.pptx` (15~22번 슬라이드에 시연 영상 포함).
 시연 녹화 원본: `demo/` (시나리오 단계별 클립 8개 + 전체 `moa-demo-full.mp4`, 시드 직후 서버에서 녹화).
 
 | 폴더 | 내용 |
@@ -34,4 +34,5 @@
   - [adr/2026-12-16-01-frontend-stack.md](adr/2026-12-16-01-frontend-stack.md) — 프론트엔드 FastAPI + Jinja2 (채택)
   - [adr/2026-12-16-02-project-layout-uv.md](adr/2026-12-16-02-project-layout-uv.md) — migrations/·src/ 구조, uv (채택)
   - [adr/2026-12-16-03-isolation-guard-sqlstate.md](adr/2026-12-16-03-isolation-guard-sqlstate.md) — 트리거 오류 코드 규칙 (채택)
+  - [adr/2026-12-16-04-single-db-account.md](adr/2026-12-16-04-single-db-account.md) — 서버 배포는 DB 계정 하나 방식 (채택)
 - 서버 배포 (서버 PostgreSQL, 포트 62149): [plan/2026-12-16-10-server-deploy.md](plan/2026-12-16-10-server-deploy.md)
