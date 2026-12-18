@@ -1,0 +1,952 @@
+% !TEX program = xelatex
+% =====================================================================
+%  데이터베이스체제 텀프로젝트 최종 보고서 — MOA
+%  XeLaTeX로 컴파일합니다. (Overleaf: 컴파일러를 XeLaTeX로)
+%  그림 파일은 moa_erd.pdf(docs/)와 docs/demo/images/*.png입니다.
+%  유스케이스·시퀀스 다이어그램은 TikZ로 이 파일 안에 그렸습니다.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifXeTeX\else
+  \errmessage{Compile this file with XeLaTeX. On Overleaf, set the compiler of the project to XeLaTeX}
+  \csname @@end\endcsname
+\fi
+
+\usepackage[hangul]{kotex}         % 한글 (목차, 그림, 표 이름도 한글로 나옵니다)
+% 한글 글꼴: Noto CJK 글꼴이 있으면 쓰고, 없으면 kotex 기본 글꼴(은글꼴)을 씁니다.
+\IfFontExistsTF{Noto Serif CJK KR}{%
+  \setmainhangulfont{Noto Serif CJK KR}
+  \setsanshangulfont{Noto Sans CJK KR}
+  \setmonohangulfont{Noto Sans CJK KR}
+}{}
+
+\usepackage[margin=25mm]{geometry}
+\usepackage{graphicx}              % 그림
+\usepackage{booktabs}              % 표의 가로줄
+\usepackage{tabularx}              % 폭을 맞추는 표
+\usepackage{xltabular}             % 여러 쪽에 걸치는 표
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{fvextra}               % SQL 코드 (한글이 섞여도 순서가 바뀌지 않습니다)
+\usepackage{tikz}                  % 유스케이스·시퀀스 다이어그램
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage[hidelinks]{hyperref}   % 목차와 링크
+
+% SQL 코드 블록 모양: \begin{Verbatim} ... \end{Verbatim}
+\fvset{frame=single, framesep=2mm, fontsize=\small, breaklines=true}
+
+\setcounter{tocdepth}{1}           % 목차에는 장 제목만 보입니다
+
+\newcommand{\code}[1]{\texttt{#1}}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{데이터베이스체제 텀프로젝트 최종 보고서\\[6pt]\large MOA: 복식부기 원장 기반 공유 가계부·예산 관리 시스템}
+\author{팀 MOA \quad 윤영채 (2019112149)}
+\date{2026년 12월}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{개요}
+
+\subsection{주제와 목적}
+맞벌이 부부나 생활비를 함께 쓰는 사람들은 지출을 각자 다른 곳에 적어서, 누가 어느 계좌에서 얼마를 썼는지와 예산이 얼마나 남았는지를 실시간으로 공유하지 못한다.
+MOA는 여러 구성원이 하나의 가계부를 함께 쓰며 수입·지출·이체를 기록하고 월 예산을 관리하는 웹 서비스다.
+
+거래 한 건을 한 행으로 적는 단식 가계부 대신, \textbf{전표 1개 + 분개 라인 2개 이상}으로 적고 전표마다 \textbf{차변 합계 = 대변 합계}가 되게 하는 복식부기 원장을 썼다.
+목표는 동시 요청이나 비정상 종료에서도 원장의 차대 균형과 지갑 잔액의 일관성을 지키는 것이다. 이를 위해 다음 네 가지 문제를 응용 프로그램이 아니라 PostgreSQL의 제약조건, 트리거, 트랜잭션, 잠금, 행 수준 보안(RLS)으로 해결한다.
+\begin{itemize}
+  \item 두 구성원이 같은 지갑에서 동시에 지출해 잔액이 음수가 되는 문제
+  \item 동시 지출로 엄격 예산을 넘는 문제
+  \item 같은 정기 거래나 같은 요청이 중복 반영되는 문제
+  \item 권한 없는 구성원이 앱을 우회해 데이터를 바꾸는 문제
+\end{itemize}
+
+\subsection{주요 기능}
+\begin{itemize}
+  \item 회원가입·로그인(argon2id 해시, 서명된 세션 쿠키), 가계부 생성과 구성원 초대(OWNER·EDITOR·VIEWER)
+  \item 지갑(현금·은행·저축·카드)과 2단계 수익·비용 계정과목 관리, 기초 잔액 전표
+  \item 복식부기 전표 기록: 지출·수입·이체·분할 분개, 태그, 중복 요청 방지(\code{Idempotency-Key})
+  \item 전표 정정: 원장은 추가만 가능하고, 취소는 역분개 전표로, 수정은 ``역분개 + 새 전표''로 기록
+  \item 거래 검색(기간·유형·계정·금액·키워드·태그, 정렬·페이지), 전표 상세와 정정 이력
+  \item 월 예산(일반·엄격) 설정과 복사, 집행 현황과 경고, 엄격 예산 초과 지출을 DB가 거부
+  \item 보고서: 12개월 손익 추이, 비용 비중, 구성원별·태그별 지출, 원장으로 계산한 재무상태
+  \item 정기 거래 자동 생성(cron 배치, 중복 실행에도 한 번만), 관리자의 시스템 계정 관리와 잔액–원장 정합성 점검
+\end{itemize}
+
+\subsection{실행 환경}
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+항목 & 내용 \\
+\midrule
+DBMS & PostgreSQL 16 (검증 16.15). \code{UNIQUE NULLS NOT DISTINCT} 때문에 15 이상 필요 \\
+언어와 버전 & Python 3.12 (검증 3.12.11), HTML·CSS·바닐라 JavaScript \\
+프레임워크와 라이브러리 & FastAPI 0.168, Starlette 1.10, uvicorn 0.57, Jinja2 3.1, psycopg 3.3(\code{psycopg\_pool}), argon2-cffi, itsdangerous, Chart.js / 테스트: pytest, httpx \\
+패키지 관리 & uv (\code{pyproject.toml} + \code{uv.lock}). 설치는 \code{uv sync} \\
+실행 위치 & 본인 PC(Docker Compose: \code{postgres:16} + 앱 컨테이너)와 실습 서버(서버의 PostgreSQL에 DB 계정 하나로 스키마 \code{moa} 설치) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% =====================================================================
+\section{요구사항과 사용자 시나리오}
+
+\subsection{요구사항}
+명세서(\code{moa\_spec.xlsx})의 Requirement 시트에서 옮겼다. 기능 요구사항 14개와 비기능 요구사항 8개다.
+
+\begin{small}
+\begin{xltabular}{\linewidth}{l l X l}
+\toprule
+ID & 구분 & 요구사항 & 관련 기능 \\
+\midrule
+\endfirsthead
+\toprule
+ID & 구분 & 요구사항 & 관련 기능 \\
+\midrule
+\endhead
+REQ-01 & 기능 & 회원가입·로그인. 비밀번호는 argon2id 해시로만 저장하고, 로그인 후 세션 사용자를 트랜잭션마다 \code{app.user\_id}로 설정 & FEAT-01, 13 \\
+REQ-02 & 기능 & 가계부·구성원 관리. 가계부 생성 시 OWNER와 기초 순자산 계정이 함께 생성, 가계부당 OWNER 1명 & FEAT-02 \\
+REQ-03 & 기능 & 계정과목·지갑 관리. 기초 잔액은 OPENING 전표로, 계정과목은 2단계까지 & FEAT-03 \\
+REQ-04 & 기능 & 복식부기 전표 기록(분할 분개 포함). 헤더·라인·태그를 한 트랜잭션으로, 커밋 시 차변 = 대변 검사 & FEAT-04 \\
+REQ-05 & 기능 & 지갑 사이 이체. 손익·예산에서 자동으로 빠짐 & FEAT-05 \\
+REQ-06 & 기능 & 전표 정정(역분개). 원 전표당 역분개 하나, 동시에 고치면 한 명만 성공 & FEAT-06 \\
+REQ-07 & 기능 & 거래 검색·목록(복합 조건, 정렬, 페이지, 건수·합계)과 상세 & FEAT-07 \\
+REQ-08 & 기능 & 월 예산 설정·복사(알림 비율, 엄격 여부) & FEAT-08 \\
+REQ-09 & 기능 & 예산 집행 현황(OK/WARN/OVER)과 지출 직후 경고 & FEAT-09 \\
+REQ-10 & 기능 & 엄격 예산 초과 차단. 동시 지출에도 사용액이 예산을 넘지 않음 & FEAT-04, 09 \\
+REQ-11 & 기능 & 통계·재무 보고서. 다섯 표를 한 스냅샷에서, 재무상태는 원장으로 계산 & FEAT-10 \\
+REQ-12 & 기능 & 정기 거래 자동 생성. 실행기가 겹쳐도 규칙·날짜마다 한 번 (선택) & FEAT-11 \\
+REQ-13 & 기능 & 관리자 기능: 시스템 계정 관리, 정합성 점검 (선택) & FEAT-12 \\
+REQ-14 & 비기능 & 잔액 무결성: 현금·은행·저축 잔액은 어떤 동시 요청에서도 0원 미만이 되지 않음 & FEAT-04, 05 \\
+REQ-15 & 비기능 & 원자성·실패 복구: 제약 위반·서버 예외·강제 종료·DB 연결 끊김에도 반쯤 반영된 전표가 없음 & FEAT-04, 05, 06 \\
+REQ-16 & 비기능 & DB 수준 권한 강제: 9개 테이블 RLS, \code{app.user\_id}가 없으면 아무 행도 보이지 않음 & FEAT-01, 02, 13 \\
+REQ-17 & 비기능 & 최소 권한 DB 계정(소유자·응용·배치·감사 분리), 매개변수화 SQL, 비밀 값은 환경변수로 & 전체 \\
+REQ-18 & 비기능 & 업무 규칙을 PK·FK·UNIQUE·CHECK·트리거로 강제. psql 직접 입력도 거부 & 전체 \\
+REQ-19 & 비기능 & 반정규화 잔액 검증: 잔액–원장 대조, 불균형 전표 탐지, 시산표 & FEAT-12 \\
+REQ-20 & 비기능 & 성능: 분개 라인 40만 행 이상에서 목록 첫 페이지와 월 집계가 인덱스로 10ms 안에 응답 & FEAT-07, 10 \\
+REQ-21 & 비기능 & 재현 가능한 실행: 마이그레이션과 실행 안내만으로 빈 PostgreSQL 16에서 같은 환경 & 전체 \\
+REQ-22 & 기능 & 웹 화면과 JSON API. Pydantic 입력 검증, 오류 형식 통일, 버튼 숨김과 무관하게 DB가 권한 판정 & FEAT-13 \\
+\bottomrule
+\end{xltabular}
+\end{small}
+
+\subsection{업무 규칙}
+요구사항을 DB에서 강제하려고 12개의 업무 규칙(BR)을 정했다. 대표 규칙은 다음과 같다.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+규칙 & 내용 & DB에서 보장하는 방법 \\
+\midrule
+BR-01 & 전표마다 라인 2개 이상, 차변 합계 = 대변 합계. 라인은 한쪽에만 금액 & 지연 제약 트리거 \code{trg\_entry\_balanced}·\code{trg\_line\_balanced}, CHECK \code{ck\_line\_amount} \\
+BR-03 & 현금·은행·저축 잔액은 0원 미만 불가(카드는 제한 없음) & 라인 INSERT 트리거의 조건부 UPDATE + CHECK \code{ck\_account\_balance} \\
+BR-04 & 지갑 잔액 = 원장 합계. 잔액은 트리거만 바꿈 & \code{fn\_line\_post}(SECURITY DEFINER), 컬럼 권한, 대조 질의 QRY-40 \\
+BR-06 & 원장은 추가만 가능. 정정은 정확히 뒤집은 역분개, 원 전표당 하나 & append-only 트리거, \code{uq\_entry\_reverses}, 역분개 대칭 검사 \\
+BR-09 & 엄격 예산 초과 지출은 DB가 거부(READ COMMITTED에서만 기록) & 예산 행 \code{FOR UPDATE} 후 합계 검사, 격리 수준 가드 \\
+BR-10 & VIEWER 조회, EDITOR 전표 기록(본인 명의), OWNER 계정·예산·구성원 관리 & RLS 정책 25개 \\
+BR-11 & 같은 \code{request\_id}·같은 정기 거래 날짜는 한 번만 반영 & \code{uq\_entry\_request}, \code{uq\_entry\_recurring} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{사용자 시나리오}
+\code{moa\_user-scenario.md}에는 정상 시나리오 6개(SC-01\textasciitilde06, SC-12)와 예외 시나리오 5개(SC-07\textasciitilde11)가 있다. 그중 대표 시나리오를 옮긴다.
+등장인물은 가상 사용자다. 김지민(OWNER), 박서준(EDITOR), 김하늘(VIEWER), 운영자(ADMIN)가 나온다.
+
+\paragraph{시나리오 1: 점심·생필품·수입 기록, 분할 분개, 예산 경고 (SC-02, 정상)}
+\begin{enumerate}
+  \item 서준이 홈에서 [+ 지출]을 눌러 현금 지갑 · 식비›외식 · 9,000원 · 김밥천국 · 태그 ``회사''를 저장한다.
+  \item 서버는 한 트랜잭션에서 다음을 처리한다.
+  \begin{itemize}
+    \item 전표 헤더 INSERT(QRY-15)
+    \item 분개 라인 INSERT(QRY-16, 차변 외식 / 대변 현금 지갑). 라인 INSERT 트리거가 현금 지갑 잔액을 바꾼다.
+    \item 태그 INSERT(QRY-19·20)
+  \end{itemize}
+  COMMIT 순간 지연 트리거가 차변 = 대변을 검사한다. 화면에는 ``전표 \#2684 저장 · 현금 지갑 80,500원'' 토스트가 뜬다.
+  \item 지민이 신한카드로 이마트에서 장보기 32,000원과 생필품 30,000원을 한 번에 결제한다. [+ 계정 추가]로 분할하면 라인 3개(대변 신한카드 62,000 / 차변 장보기 32,000·생필품 30,000)짜리 전표 하나가 된다.
+  \item 생활·쇼핑 예산의 집행률이 알림 비율 80\%를 넘었다(484,900 / 600,000원, 80.8\%). 응답의 \code{warnings}로 노란 경고 토스트가 뜨고, 예산 막대가 노란색(WARN)이 된다.
+\end{enumerate}
+
+\paragraph{시나리오 2 (예외: 동시 갱신): 현금 지갑 마지막 1만 원을 두 사람이 동시에 사용 (SC-07)}
+현금 지갑 잔액이 10,000원일 때 같은 순간 지민은 김밥천국 7,000원, 서준은 메가커피 7,000원을 현금 지출로 저장한다.
+\begin{enumerate}
+  \item 두 요청은 서로 다른 스레드와 DB 연결에서 처리되고, 각자 전표 헤더까지 INSERT한다.
+  \item 라인 INSERT 트리거가 같은 지갑 행에 조건부 UPDATE(\code{balance + delta >= 0}일 때만 갱신)를 보낸다. 먼저 온 쪽이 행 잠금을 얻어 10,000 $\rightarrow$ 3,000으로 바꾸고, 다른 쪽은 기다린다.
+  \item 먼저 온 쪽이 COMMIT하면 대기하던 쪽이 깨어난다. READ COMMITTED에서는 최신 행(3,000원)으로 WHERE를 다시 평가하므로 0행이 갱신된다. 트리거가 \code{ck\_account\_balance} 위반(SQLSTATE 23514)을 던진다.
+  \item 실패한 요청은 전표 헤더까지 전부 ROLLBACK된다. 응답은 409 \code{INSUFFICIENT\_BALANCE} ``현금 지갑 잔액이 부족합니다 (현재 3000원, 필요 7000원)''이다. 결과적으로 잔액은 3,000원이고 전표는 1개만 남는다.
+\end{enumerate}
+
+\paragraph{시나리오 3 (예외: 트랜잭션 중단): 저장 도중 오류·서버 강제 종료·DB 연결 끊김 (SC-09)}
+아래 다섯 경우 모두 헤더·라인·잔액·태그가 전부 롤백되어야 한다.
+\begin{itemize}
+  \item (a) 태그 \code{\#이사 준비}의 공백 때문에 마지막 단계에서 \code{ck\_tag\_name} 위반이 난다.
+  \item (b) 서버 버그로 차변 8,000 / 대변 9,000인 전표를 만든다.
+  \item (c) 라인 INSERT 직후 서버 예외가 난다.
+  \item (d) 처리 중 uvicorn을 \code{kill -9}로 강제 종료한다.
+  \item (e) 처리 중 \code{pg\_terminate\_backend}로 DB 연결을 끊는다.
+\end{itemize}
+(b)\textasciitilde(e)는 테스트 모드 서버에서만 동작하는 장애 주입 헤더(\code{X-Moa-Fault}, \code{X-Moa-Pause})로 재현한다.
+
+\subsection{UML 다이어그램}
+
+그림~\ref{fig:usecase}는 사용자 유형과 기능의 관계다. 역할은 VIEWER $\subset$ EDITOR $\subset$ OWNER 순서로 권한을 물려받는다. 정기 거래 실행기는 cron이 띄우는 외부 배치다.
+
+\tikzset{
+  actor/.pic={
+    \draw[thick] (0,0.62) circle (0.16);
+    \draw[thick] (0,0.46)--(0,0.08) (-0.25,0.34)--(0.25,0.34) (0,0.08)--(-0.2,-0.25) (0,0.08)--(0.2,-0.25);
+  },
+  uc/.style={ellipse, draw, thick, minimum width=4.2cm, minimum height=0.62cm, inner sep=1pt, font=\small},
+  assoc/.style={thin},
+  gen/.style={-{Triangle[open,length=2.6mm,width=2.6mm]}, thin},
+  incl/.style={-{Stealth}, dashed, thin},
+}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  % 시스템 경계
+  \draw[rounded corners, thick, gray] (2.1,0.8) rectangle (13.9,-9.2);
+  \node[anchor=north west, font=\small\bfseries, gray] at (2.2,0.75) {MOA};
+
+  % 왼쪽 행위자
+  \pic at (0,-0.3) {actor}; \node[font=\small] (aGuest) at (0,-0.85) {비회원};
+  \pic at (0,-2.5) {actor}; \node[font=\small] (aViewer) at (0,-3.05) {VIEWER};
+  \pic at (0,-4.9) {actor}; \node[font=\small] (aEditor) at (0,-5.45) {EDITOR};
+  \pic at (0,-7.6) {actor}; \node[font=\small] (aOwner) at (0,-8.15) {OWNER};
+  % 오른쪽 행위자
+  \pic at (16,-1.5) {actor}; \node[font=\small] (aAdmin) at (16,-2.05) {ADMIN};
+  \pic at (16,-5.2) {actor}; \node[font=\small, align=center] (aCron) at (16,-5.95) {정기 거래 실행기\\(cron, moa\_batch)};
+
+  % 사용자 유스케이스
+  \node[uc] (u1) at (5,0) {회원가입·로그인};
+  \node[uc] (u2) at (5,-1.6) {거래 검색·상세 조회};
+  \node[uc] (u3) at (5,-2.35) {예산 현황 보기};
+  \node[uc] (u4) at (5,-3.1) {보고서 보기};
+  \node[uc] (u5) at (5,-4.1) {지출·수입·분할 기록};
+  \node[uc] (u6) at (5,-4.85) {계좌 간 이체};
+  \node[uc] (u7) at (5,-5.6) {전표 수정·취소(역분개)};
+  \node[uc] (u8) at (5,-6.6) {가계부 생성·구성원 관리};
+  \node[uc] (u9) at (5,-7.35) {지갑·계정과목 관리};
+  \node[uc] (u10) at (5,-8.1) {월 예산 설정·복사};
+  \node[uc] (u11) at (5,-8.85) {정기 거래 규칙 등록};
+  % 관리자·배치 유스케이스
+  \node[uc] (v1) at (11,-0.8) {시스템 계정 관리};
+  \node[uc] (v2) at (11,-1.55) {정합성 점검(잔액·시산표)};
+  \node[uc] (v3) at (11,-2.3) {정기 거래 [지금 실행]};
+  \node[uc] (v4) at (11,-5.2) {정기 전표 자동 생성};
+  \node[uc, dashed, minimum width=3.4cm] (v5) at (10.4,-3.95) {엄격 예산·잔액 검사(DB)};
+
+  % 연결
+  \foreach \u in {u1} \draw[assoc] (0.35,-0.3) -- (\u.west);
+  \foreach \u in {u2,u3,u4} \draw[assoc] (0.35,-2.5) -- (\u.west);
+  \foreach \u in {u5,u6,u7} \draw[assoc] (0.35,-4.9) -- (\u.west);
+  \foreach \u in {u8,u9,u10,u11} \draw[assoc] (0.35,-7.6) -- (\u.west);
+  \foreach \v in {v1,v2,v3} \draw[assoc] (15.65,-1.5) -- (\v.east);
+  \draw[assoc] (15.65,-5.2) -- (v4.east);
+  % 역할 상속
+  \draw[gen] (-0.75,-4.6) to[bend left=30] (-0.75,-2.2);
+  \draw[gen] (-0.75,-7.3) to[bend left=30] (-0.75,-4.9);
+  % include
+  \draw[incl] (12.6,-2.6) -- node[right, font=\scriptsize]{\guillemotleft include\guillemotright} (12.6,-4.92);
+  \draw[incl] (u5.east) -- node[above, font=\scriptsize]{\guillemotleft include\guillemotright} (v5.west);
+\end{tikzpicture}}
+\caption{유스케이스 다이어그램 (속이 빈 삼각형 화살표는 역할 상속)}
+\label{fig:usecase}
+\end{figure}
+
+그림~\ref{fig:sequence}는 트랜잭션이 포함된 시나리오 2(SC-07)의 흐름이다.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  msg/.style={-{Stealth}, thin},
+  ret/.style={-{Stealth}, dashed, thin},
+  lbl/.style={font=\footnotesize, fill=white, inner sep=1pt},
+  head/.style={draw, thick, fill=gray!10, minimum width=2.9cm, minimum height=0.8cm, align=center, font=\small},
+]
+  \def\xA{0} \def\xB{3.4} \def\xC{7.6} \def\xD{12.6}
+  \node[head] at (\xA,0) {지민\\(브라우저)};
+  \node[head] at (\xB,0) {서준\\(브라우저)};
+  \node[head] at (\xC,0) {FastAPI 앱\\(요청마다 연결)};
+  \node[head] at (\xD,0) {PostgreSQL 16\\(moa\_app, RLS)};
+  \foreach \x in {\xA,\xB,\xC,\xD} \draw[gray, dashed] (\x,-0.4) -- (\x,-13.2);
+
+  % 요청
+  \draw[msg] (\xB,-1.4) -- node[lbl, above]{POST /entries 현금 7,000 (메가커피)} (\xC,-1.4);
+  \draw[msg] (\xA,-2.0) -- node[lbl, above, pos=0.3]{POST /entries 현금 7,000 (김밥천국)} (\xC,-2.0);
+  % 트랜잭션 시작
+  \draw[msg] (\xC,-2.7) -- node[lbl, above]{T1: BEGIN; set\_config('app.user\_id', 3)} (\xD,-2.7);
+  \draw[msg] (\xC,-3.3) -- node[lbl, above]{T2: BEGIN; set\_config('app.user\_id', 2)} (\xD,-3.3);
+  \draw[msg] (\xC,-3.9) -- node[lbl, above]{T1, T2: INSERT journal\_entry} (\xD,-3.9);
+  % 라인
+  \draw[msg] (\xC,-4.6) -- node[lbl, above]{T1: INSERT journal\_line} (\xD,-4.6);
+  \node[draw, fill=yellow!15, font=\footnotesize, align=left, anchor=north west] at (\xD+0.2,-4.3)
+    {트리거 fn\_line\_post\\UPDATE account SET balance = balance $-$ 7000\\WHERE account\_id = 101 AND balance $-$ 7000 $\geq$ 0\\$\Rightarrow$ 행 잠금 획득, 10,000 $\rightarrow$ 3,000};
+  \draw[msg] (\xC,-6.7) -- node[lbl, above]{T2: INSERT journal\_line} (\xD,-6.7);
+  \node[draw, fill=red!8, font=\footnotesize, align=left, anchor=west] at (\xD+0.2,-6.7)
+    {같은 행 UPDATE $\Rightarrow$ T1 COMMIT까지 대기};
+  % 커밋
+  \draw[msg] (\xC,-7.4) -- node[lbl, above]{T1: COMMIT (지연 트리거: 차변 = 대변 확인)} (\xD,-7.4);
+  \draw[ret] (\xD,-8.0) -- node[lbl, above]{T1 완료} (\xC,-8.0);
+  \node[draw, fill=red!8, font=\footnotesize, align=left, anchor=north west] at (\xD+0.2,-7.75)
+    {T2 깨어남: READ COMMITTED가 최신 행(3,000)으로\\WHERE 재평가 $\Rightarrow$ 0행 갱신\\$\Rightarrow$ RAISE 23514 (ck\_account\_balance)};
+  \draw[ret] (\xD,-9.3) -- node[lbl, above]{T2: 오류 23514} (\xC,-9.3);
+  \draw[msg] (\xC,-9.95) -- node[lbl, above]{T2: ROLLBACK (헤더·라인 모두 취소)} (\xD,-9.95);
+  % 응답
+  \draw[ret] (\xC,-10.75) -- node[lbl, above]{201 \{entry\_id, 현금 지갑 3,000\}} (\xB,-10.75);
+  \draw[ret] (\xC,-11.5) -- node[lbl, above, pos=0.6]{409 INSUFFICIENT\_BALANCE (현재 3000원, 필요 7000원)} (\xA,-11.5);
+  \node[draw, fill=green!8, font=\footnotesize, align=left, anchor=west] at (\xA-0.1,-12.6)
+    {결과: 잔액 3,000원 ($\geq$ 0), 새 전표 1개. 어느 쪽이 이길지는 도착 순서에 따르지만, 항상 정확히 1건만 성공한다.};
+\end{tikzpicture}}
+\caption{시퀀스 다이어그램: 같은 지갑에 동시 지출 (SC-07)}
+\label{fig:sequence}
+\end{figure}
+
+% =====================================================================
+\section{데이터베이스 설계}
+
+\subsection{ERD}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth,page=1]{moa_erd.pdf}
+  \caption{ERD (10개 테이블. 전체 크기는 \code{docs/moa\_erd.pdf})}
+  \label{fig:erd}
+\end{figure}
+
+관계와 카디널리티는 다음과 같다.
+\begin{itemize}
+  \item \code{app\_user} 1 -- 0..N \code{ledger\_member} N..1 -- 1 \code{ledger}: 사용자와 가계부의 M:N
+  \item \code{ledger} 1 -- 1..N \code{account}(자본 계정 1개 포함), 0..N \code{journal\_entry}·\code{budget}·\code{tag}·\code{recurring\_rule}
+  \item \code{journal\_entry} 1 -- 2..N \code{journal\_line} N..1 -- 1 \code{account}: 전표와 계정의 M:N을 분개 라인이 연결한다. ``라인 2개 이상''이라는 하한은 지연 트리거가 강제한다.
+  \item \code{journal\_entry} 0..1 -- 0..1 \code{journal\_entry}: 역분개(\code{reverses}), 수정(\code{amends}) 자기참조
+  \item \code{account} 0..1 -- 0..N \code{account}: 상위–하위 계정 자기참조
+  \item \code{journal\_entry} N -- M \code{tag} (\code{entry\_tag}), \code{recurring\_rule} 1 -- 0..N \code{journal\_entry}
+\end{itemize}
+
+\subsection{테이블 구성}
+\code{migrations/0002\_schema.sql} 기준이다. 모든 대리키는 \code{BIGINT GENERATED ALWAYS AS IDENTITY}이고, 표에서는 ``IDENTITY''로 줄여 적었다. 금액은 원 단위 정수(\code{BIGINT})다.
+NULL을 허용하는 컬럼은 제약조건 칸에 ``NULL 허용''으로 표시하고 의미를 적었다. 나머지는 모두 \code{NOT NULL}이다.
+
+\newcommand{\coltable}[2]{%
+\begin{small}
+\begin{xltabular}{\linewidth}{L{2.9cm} L{2.6cm} L{4.6cm} X}
+\caption{#1 테이블}\\
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+\endfirsthead
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+\endhead
+#2
+\bottomrule
+\end{xltabular}
+\end{small}}
+
+\coltable{app\_user (사용자)}{
+user\_id & BIGINT & PK, IDENTITY & 사용자 번호 \\
+email & VARCHAR(254) & CHECK 이메일 형식, UNIQUE \code{lower(email)} & 로그인 이메일(대소문자 무시 유일) \\
+password\_hash & TEXT & CHECK \code{LIKE '\$argon2id\$\%'} & argon2id 해시. \code{moa\_app}은 이 컬럼을 읽지 못함 \\
+display\_name & VARCHAR(30) & CHECK 공백만은 불가 & 표시 이름 \\
+system\_role & VARCHAR(5) & DEFAULT 'USER', CHECK IN ('USER','ADMIN') & 시스템 역할 \\
+created\_at & TIMESTAMPTZ & DEFAULT now() & 가입 시각 \\
+}
+
+\coltable{ledger (가계부)}{
+ledger\_id & BIGINT & PK, IDENTITY & 가계부 번호 \\
+name & VARCHAR(40) & CHECK 공백만은 불가 & 가계부 이름. 생성은 보안 함수 \code{create\_ledger()}로만 \\
+created\_at & TIMESTAMPTZ & DEFAULT now() & 생성 시각 \\
+}
+
+\coltable{ledger\_member (가계부 구성원)}{
+ledger\_id & BIGINT & PK, FK $\rightarrow$ ledger & 가계부 \\
+user\_id & BIGINT & PK, FK $\rightarrow$ app\_user & 사용자 \\
+role & VARCHAR(6) & CHECK IN ('OWNER','EDITOR','VIEWER'), 부분 UNIQUE \code{(ledger\_id) WHERE role='OWNER'} & 역할. 가계부당 OWNER 1명 \\
+joined\_at & TIMESTAMPTZ & DEFAULT now() & 가입 시각 \\
+}
+
+\coltable{account (계정과목·지갑)}{
+account\_id & BIGINT & PK, IDENTITY & 계정 번호 \\
+ledger\_id & BIGINT & FK $\rightarrow$ ledger, NULL 허용 & NULL이면 모든 가계부가 함께 쓰는 시스템 수익·비용 계정. CHECK \code{ck\_account\_scope}: 자산·부채·자본은 NULL 불가 \\
+parent\_id & BIGINT & NULL 허용, 복합 FK (parent\_id, account\_type) $\rightarrow$ account & 상위 계정(대분류면 NULL). 하위는 상위와 유형이 같아야 함 \\
+name & VARCHAR(30) & UNIQUE NULLS NOT DISTINCT (ledger\_id, parent\_id, name) & 계정 이름 \\
+account\_type & VARCHAR(9) & CHECK IN (ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE) & 계정 유형 \\
+wallet\_type & VARCHAR(7) & NULL 허용, CHECK \code{ck\_account\_wallet} & 자산은 CASH·BANK·SAVINGS, 부채는 CARD, 그 밖은 NULL \\
+normal\_side & CHAR(1) & 생성 컬럼(STORED) & 자산·비용은 'D', 나머지는 'C' \\
+balance & BIGINT & NULL 허용, CHECK \code{(wallet\_type IS NULL) = (balance IS NULL)}, CHECK \code{balance >= 0 OR wallet\_type='CARD'} & 지갑 잔액(반정규화). 트리거만 갱신 \\
+sort\_order & SMALLINT & DEFAULT 1 & 표시 순서 \\
+is\_active & BOOLEAN & DEFAULT true & 비활성화(분개가 있는 계정은 삭제 대신) \\
+created\_at & TIMESTAMPTZ & DEFAULT now() & 생성 시각 \\
+}
+
+\coltable{journal\_entry (전표)}{
+entry\_id & BIGINT & PK, IDENTITY, UNIQUE (entry\_id, ledger\_id) & 전표 번호. 복합 UNIQUE는 복합 FK 대상 \\
+ledger\_id & BIGINT & FK $\rightarrow$ ledger & 가계부 \\
+entry\_date & DATE & & 거래일 \\
+entry\_kind & VARCHAR(8) & CHECK IN (INCOME, EXPENSE, TRANSFER, OPENING, REVERSAL) & 전표 유형 \\
+description & VARCHAR(200) & NULL 허용 & 메모 \\
+merchant & VARCHAR(50) & NULL 허용 & 가맹점 \\
+reverses\_entry\_id & BIGINT & NULL 허용, UNIQUE, 복합 FK (reverses\_entry\_id, ledger\_id) $\rightarrow$ journal\_entry, CHECK REVERSAL일 때만 값 있음 & 이 전표가 뒤집는 원 전표. 원 전표당 역분개 1개 \\
+amends\_entry\_id & BIGINT & NULL 허용, UNIQUE, 복합 FK $\rightarrow$ journal\_entry & 수정 전 전표 \\
+recurring\_id & BIGINT & NULL 허용, FK $\rightarrow$ recurring\_rule, UNIQUE (recurring\_id, entry\_date) & 정기 거래로 생긴 전표. 규칙·날짜마다 1개 \\
+request\_id & UUID & NULL 허용, UNIQUE & \code{Idempotency-Key}. 같은 요청은 한 번만 \\
+created\_by & BIGINT & FK $\rightarrow$ app\_user & 작성자(RLS가 본인만 허용) \\
+created\_at & TIMESTAMPTZ & DEFAULT now() & 기록 시각 \\
+}
+
+\coltable{journal\_line (분개 라인)}{
+line\_id & BIGINT & PK, IDENTITY & 라인 번호 \\
+entry\_id & BIGINT & 복합 FK (entry\_id, ledger\_id) $\rightarrow$ journal\_entry & 전표 \\
+ledger\_id & BIGINT & 위 복합 FK에 포함 & 반정규화(RLS용). 복합 FK가 전표와 일치를 보장 \\
+line\_no & SMALLINT & CHECK $\geq$ 1, UNIQUE (entry\_id, line\_no) & 전표 안 순번 \\
+account\_id & BIGINT & FK $\rightarrow$ account, UNIQUE (entry\_id, account\_id) & 계정 \\
+debit & BIGINT & DEFAULT 0, CHECK \code{ck\_line\_amount} & 차변 금액 \\
+credit & BIGINT & DEFAULT 0, CHECK \code{ck\_line\_amount} & 대변 금액. 차변·대변 중 한쪽만 1원 이상 1조 원 이하 \\
+}
+
+\coltable{tag (태그)}{
+tag\_id & BIGINT & PK, IDENTITY & 태그 번호 \\
+ledger\_id & BIGINT & FK $\rightarrow$ ledger, UNIQUE (ledger\_id, name) & 가계부 \\
+name & VARCHAR(20) & CHECK \code{name \textasciitilde{} '\textasciicircum[\textasciicircum[:space:]\#,]+\$'} & 태그 이름(공백·\#·쉼표 불가) \\
+}
+
+\coltable{entry\_tag (전표–태그)}{
+entry\_id & BIGINT & PK, FK $\rightarrow$ journal\_entry & 전표 \\
+tag\_id & BIGINT & PK, FK $\rightarrow$ tag & 태그 \\
+}
+
+\coltable{budget (월 예산)}{
+budget\_id & BIGINT & PK, IDENTITY & 예산 번호 \\
+ledger\_id & BIGINT & FK $\rightarrow$ ledger & 가계부 \\
+budget\_month & DATE & CHECK 매월 1일 & 예산 월 \\
+account\_id & BIGINT & NULL 허용, 복합 FK (account\_id, account\_type) $\rightarrow$ account & 비용 대분류. NULL이면 월 전체 예산 \\
+account\_type & VARCHAR(9) & DEFAULT 'EXPENSE', CHECK = 'EXPENSE' & 복합 FK로 ``비용 계정에만''을 표현하는 상수 컬럼 \\
+amount & BIGINT & CHECK $\geq$ 0 & 예산 금액 \\
+alert\_ratio & NUMERIC(3,2) & DEFAULT 0.80, CHECK 0 초과 1 이하 & 경고 기준 \\
+is\_strict & BOOLEAN & DEFAULT false & 엄격 예산(초과 지출 거부) \\
+created\_by & BIGINT & FK $\rightarrow$ app\_user & 설정한 사람 \\
+updated\_at & TIMESTAMPTZ & DEFAULT now() & 수정 시각 \\
+\multicolumn{4}{l}{\footnotesize UNIQUE NULLS NOT DISTINCT (ledger\_id, budget\_month, account\_id): 가계부·월·분류마다 하나, 월 전체 예산도 하나} \\
+}
+
+\coltable{recurring\_rule (정기 거래 규칙)}{
+recurring\_id & BIGINT & PK, IDENTITY & 규칙 번호 \\
+ledger\_id & BIGINT & FK $\rightarrow$ ledger & 가계부 \\
+entry\_kind & VARCHAR(8) & CHECK IN ('INCOME','EXPENSE') & 수입·지출 \\
+wallet\_account\_id & BIGINT & FK $\rightarrow$ account & 지갑 \\
+category\_account\_id & BIGINT & FK $\rightarrow$ account & 수익·비용 계정 \\
+amount & BIGINT & CHECK $>$ 0 & 금액 \\
+day\_of\_month & SMALLINT & CHECK 1\textasciitilde31 & 매월 실행일 \\
+start\_month & DATE & CHECK 매월 1일 & 시작 월 \\
+end\_month & DATE & NULL 허용, CHECK $\geq$ start\_month & 끝 월(NULL이면 무기한) \\
+next\_run\_date & DATE & & 다음 실행일 \\
+description & VARCHAR(200) & NULL 허용 & 전표 메모 \\
+is\_active & BOOLEAN & DEFAULT true & 중지 여부 \\
+created\_by & BIGINT & FK $\rightarrow$ app\_user & 등록한 사람 \\
+}
+
+\subsection{정규화}
+주요 함수 종속은 다음과 같고, 모든 결정자가 후보키이므로 각 테이블은 BCNF(따라서 3NF)를 만족한다. 예외는 아래에 따로 밝힌 의도적 반정규화 두 곳이다.
+\begin{itemize}
+  \item \code{app\_user}: user\_id $\rightarrow$ 나머지 전부. \code{lower(email)}도 후보키다.
+  \item \code{ledger\_member}: (ledger\_id, user\_id) $\rightarrow$ role, joined\_at. 역할은 ``사용자''나 ``가계부'' 하나에 종속되지 않고 둘의 조합에 종속되므로 별도 테이블로 분리했다(M:N 해소).
+  \item \code{account}: account\_id $\rightarrow$ 나머지 전부. (ledger\_id, parent\_id, name)도 후보키다. \code{normal\_side}는 account\_type에 종속되지만 DB가 계산하는 생성 컬럼이라 갱신 이상이 생기지 않는다.
+  \item \code{journal\_entry}: entry\_id $\rightarrow$ 나머지 전부. request\_id, reverses\_entry\_id, amends\_entry\_id, (recurring\_id, entry\_date)는 각각 NULL을 허용하는 후보키다.
+  \item \code{journal\_line}: line\_id $\rightarrow$ 나머지 전부. (entry\_id, line\_no)와 (entry\_id, account\_id)도 후보키다.
+  \item \code{budget}: budget\_id $\rightarrow$ 나머지 전부, (ledger\_id, budget\_month, account\_id) $\rightarrow$ amount, alert\_ratio, is\_strict.
+  \item \code{tag}, \code{entry\_tag}, \code{recurring\_rule}: 대리키 또는 복합 PK가 유일한 결정자다.
+\end{itemize}
+
+\paragraph{테이블을 나눈 과정}
+처음에는 거래 한 건을 한 행(날짜, 금액, 출금 계좌, 입금 계좌, 분류)으로 적는 단식 \code{txn} 테이블을 검토했다.
+\begin{itemize}
+  \item 이체에는 \code{to\_account\_id} 같은 예외 컬럼이 필요했다. 한 결제를 여러 분류로 나누는 분할 결제는 같은 행에 반복 그룹이 생겨 1NF를 깨거나 거래를 둘로 쪼개야 했다.
+  \item 그래서 거래 사실(날짜·유형·가맹점·작성자)은 \code{journal\_entry}에, 계정별 금액은 \code{journal\_line}에 두었다. 태그도 반복 그룹이므로 \code{tag}와 \code{entry\_tag}로 분리했다.
+  \item 전표 금액(\code{SUM(debit)})과 예산 사용액은 저장하지 않고 매번 라인에서 계산한다. 역분개가 생겨도 따로 동기화할 값이 없다.
+\end{itemize}
+
+\paragraph{의도한 반정규화}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{L{3.2cm} X X}
+\toprule
+항목 & 이유 & 이상 방지 대책 \\
+\midrule
+\code{account.balance} (지갑 라인 합계) & 잔액 조회를 라인 합산 없이 처리. 동시 지출을 막는 조건부 UPDATE의 기준 행이 필요(SC-07) & 트리거만 갱신(SECURITY DEFINER), \code{moa\_app}에 컬럼 권한 없음, CHECK, 대조 질의 QRY-40과 시산표 QRY-42 \\
+\code{journal\_line.ledger\_id} (line\_id $\rightarrow$ entry\_id $\rightarrow$ ledger\_id 이행 종속) & RLS 정책을 라인 테이블에서 조인 없이 판정 & 복합 FK (entry\_id, ledger\_id) $\rightarrow$ journal\_entry(entry\_id, ledger\_id)가 불일치를 원천 차단 \\
+\code{budget.account\_type} & ``예산은 비용 계정에만''을 복합 FK로 표현 & CHECK로 값 고정 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+\code{journal\_line.ledger\_id}는 엄밀히는 3NF의 이행 종속이다. 하지만 복합 FK 때문에 전표와 다른 값을 넣을 수 없으므로 갱신 이상이 생기지 않는다.
+
+\subsection{무결성 제약조건}
+업무 규칙을 PK·FK·UNIQUE·CHECK·트리거로 DB에서 강제한다. 앱을 거치지 않은 psql 입력도 거부된다(TEST-18\textasciitilde20).
+
+\begin{Verbatim}
+-- 분개 라인: 차변·대변 중 한쪽에만 금액, 전표와 가계부 일치(복합 FK)
+CREATE TABLE journal_line (
+    line_id     BIGINT   GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entry_id    BIGINT   NOT NULL,
+    ledger_id   BIGINT   NOT NULL,
+    line_no     SMALLINT NOT NULL CONSTRAINT ck_line_no CHECK (line_no >= 1),
+    account_id  BIGINT   NOT NULL REFERENCES account (account_id),
+    debit       BIGINT   NOT NULL DEFAULT 0,
+    credit      BIGINT   NOT NULL DEFAULT 0,
+    CONSTRAINT ck_line_amount CHECK (debit >= 0 AND credit >= 0
+                                     AND debit <= 1000000000000 AND credit <= 1000000000000
+                                     AND (debit = 0) <> (credit = 0)),
+    CONSTRAINT uq_line_no      UNIQUE (entry_id, line_no),
+    CONSTRAINT uq_line_account UNIQUE (entry_id, account_id),
+    CONSTRAINT fk_line_entry   FOREIGN KEY (entry_id, ledger_id)
+                               REFERENCES journal_entry (entry_id, ledger_id)
+);
+
+-- 지갑 잔액: 지갑이면 값이 있고, 카드가 아니면 0 이상
+CONSTRAINT ck_account_balance_col CHECK ((wallet_type IS NULL) = (balance IS NULL)),
+CONSTRAINT ck_account_balance     CHECK (balance >= 0 OR wallet_type = 'CARD'),
+
+-- 가계부당 OWNER 1명, 자본 계정 1개 (부분 UNIQUE 인덱스)
+CREATE UNIQUE INDEX uq_member_single_owner ON ledger_member (ledger_id) WHERE role = 'OWNER';
+CREATE UNIQUE INDEX uq_account_one_equity  ON account (ledger_id) WHERE account_type = 'EQUITY';
+\end{Verbatim}
+
+CHECK로 표현할 수 없는 규칙은 트리거로 강제한다.
+\begin{itemize}
+  \item \code{trg\_entry\_balanced}·\code{trg\_line\_balanced}: \code{DEFERRABLE INITIALLY DEFERRED} 제약 트리거다. COMMIT 시점에 라인 2개 이상, 차변 합 = 대변 합, 유형별 분개 형식(지출 = 비용 + 지갑 등), 역분개 대칭을 검사한다.
+  \item \code{trg\_line\_post}: 지갑 잔액 갱신, 엄격 예산 검사.
+  \item \code{trg\_line\_validate}: 다른 가계부의 계정, 비활성 계정, 자본 계정 오용을 거부한다.
+  \item append-only 트리거: 전표·라인의 UPDATE/DELETE를 소유자 계정이 시도해도 거부한다.
+  \item \code{trg\_account\_guard}·\code{trg\_budget\_guard}: 계정과목 2단계, 예산은 비용 대분류에만.
+\end{itemize}
+
+\paragraph{권한 제약(RLS와 DB 계정)}
+\begin{itemize}
+  \item 가계부 데이터 9개 테이블에 RLS 정책 25개를 두었다. 정책은 \code{ledger\_id IN (SELECT my\_ledger\_ids('OWNER'))}처럼 세션 사용자(\code{app.user\_id})의 구성원 역할로 판정한다. 세션 사용자가 없으면 아무 행도 보이지 않는다.
+  \item DB 계정은 \code{moa\_owner}(DDL), \code{moa\_app}(웹, RLS 적용), \code{moa\_batch}(정기 거래), \code{moa\_audit}(읽기 전용 점검)로 나눴다. \code{moa\_app}에는 원장 UPDATE/DELETE, \code{balance}·\code{password\_hash} 컬럼 권한이 없다.
+  \item 실습 서버처럼 superuser가 없는 환경에서는 DB 계정 하나로 스키마 \code{moa}에 설치하는 방식도 지원한다(\code{tools/init\_server\_db.sh}).
+\end{itemize}
+
+% =====================================================================
+\section{질의와 인덱스}
+
+\subsection{기능--함수--질의 대응}
+명세서의 Feature·Function·Query 시트를 ID로 연결했다. 모든 응용 트랜잭션은 FUNC-03 \code{transaction()}으로 시작하며, 첫 질의는 QRY-03 세션 사용자 설정이다. 표에서는 이를 생략했다.
+
+\begin{small}
+\begin{xltabular}{\linewidth}{l L{4.3cm} L{2.3cm} X}
+\toprule
+기능 & 함수 & 질의 & 설명 \\
+\midrule
+\endfirsthead
+\toprule
+기능 & 함수 & 질의 & 설명 \\
+\midrule
+\endhead
+FEAT-01 & FUNC-01 \code{signup} & QRY-01 & argon2id 해시 후 사용자 INSERT \\
+FEAT-01 & FUNC-02 \code{signin} & QRY-02 & 보안 함수 \code{auth\_password\_hash()}로 해시 조회 후 검증 \\
+FEAT-01 & FUNC-03 \code{transaction} & QRY-03 & BEGIN $\rightarrow$ \code{set\_config('app.user\_id')} $\rightarrow$ lock\_timeout 3s \\
+FEAT-02 & FUNC-04 \code{get\_member\_role} & QRY-04 & 가계부 역할 조회 \\
+FEAT-02 & FUNC-05 \code{create\_ledger} & QRY-05 & 가계부·OWNER·기초 순자산을 보안 함수 한 번으로 \\
+FEAT-02 & FUNC-06\textasciitilde09 & QRY-06\textasciitilde09 & 구성원 추가·역할 변경·제외, 내 가계부 목록 \\
+FEAT-03 & FUNC-10 \code{create\_wallet} & QRY-10, 14\textasciitilde16 & 지갑 INSERT + 기초 잔액 OPENING 전표 \\
+FEAT-03 & FUNC-11\textasciitilde14 & QRY-11\textasciitilde13 & 지갑 목록·순자산, 계정 트리, 계정 등록·비활성화 \\
+FEAT-04, 05 & FUNC-16 \code{build\_lines} & (DB 없음) & 유형별 분개 규칙으로 라인 생성 \\
+FEAT-04, 05 & FUNC-17 \code{prepare\_lines} & QRY-14 & 계정 확인, 라인을 지갑 id 순서로 정렬(잠금 순서) \\
+FEAT-04, 05 & FUNC-18 \code{create\_entry} & QRY-15\textasciitilde18, 29 & 헤더·라인·태그 INSERT, 반영 후 잔액, 중복 요청 재전송, 예산 경고 \\
+FEAT-04 & FUNC-19 \code{add\_tags} & QRY-19, 20 & 태그 생성·연결 \\
+FEAT-06 & FUNC-20 \code{cancel\_entry} & QRY-21\textasciitilde23 & 역분개 헤더·라인 INSERT \\
+FEAT-06 & FUNC-21 \code{amend\_entry} & QRY-21\textasciitilde23, 15, 16 & 역분개 + 새 전표를 한 트랜잭션에서 \\
+FEAT-07 & FUNC-22 \code{get\_entry} & QRY-24 & 전표 상세(분개·정정 이력) \\
+FEAT-07 & FUNC-23 \code{search\_entries} & QRY-25, 26 & 복합 조건 검색과 건수·합계(같은 스냅샷) \\
+FEAT-08 & FUNC-24, 25 & QRY-27, 28 & 예산 upsert, 지난달 예산 복사 \\
+FEAT-09 & FUNC-26 \code{get\_budget\_status} & QRY-29 & 예산·사용액·잔여·상태 \\
+FEAT-10 & FUNC-27\textasciitilde30, 34, 35 & QRY-30\textasciitilde34 & 손익 추이, 비용 비중, 구성원별, 태그별, 재무상태 \\
+FEAT-11 & FUNC-31 \code{create\_recurring\_rule} & QRY-14, 35 & 정기 거래 규칙 등록 \\
+FEAT-11 & FUNC-32 \code{run\_recurring\_rules} & QRY-36\textasciitilde39, 16 & 날짜가 된 규칙마다 잠그고 전표 생성 \\
+FEAT-12 & FUNC-15 \code{create\_system\_category} & QRY-10 & 관리자의 시스템 계정 추가 \\
+FEAT-12 & FUNC-33 \code{check\_ledger\_integrity} & QRY-40\textasciitilde42 & 잔액–원장 대조, 불균형 전표, 시산표 \\
+FEAT-13 & FUNC-36\textasciitilde38 & (DB 없음) & 세션 사용자 확인, SQLSTATE $\rightarrow$ HTTP 변환, 로그아웃 \\
+\bottomrule
+\end{xltabular}
+\end{small}
+
+\subsection{주요 질의}
+
+\paragraph{QRY-16 분개 라인 등록} 라인 전체를 배열 매개변수로 받아 한 문장으로 넣는다. 앱이 정렬한 순서(\code{ORDINALITY})대로 AFTER ROW 트리거가 실행되므로, 이 순서가 곧 지갑 행 잠금 순서가 된다.
+\begin{Verbatim}
+INSERT INTO journal_line (entry_id, ledger_id, line_no, account_id, debit, credit)
+SELECT $1, $2, t.ord, t.account_id, t.debit, t.credit
+FROM unnest($3::bigint[], $4::bigint[], $5::bigint[])
+     WITH ORDINALITY AS t(account_id, debit, credit, ord)
+ORDER BY t.ord;
+\end{Verbatim}
+
+\paragraph{트리거 \code{fn\_line\_post}의 잔액 갱신} 읽기·비교·쓰기를 한 문장에서 처리한다. 잔액이 모자라면 0행이 갱신되고, 이때 23514를 던진다.
+\begin{Verbatim}
+UPDATE account
+   SET balance = balance + v_delta
+ WHERE account_id = NEW.account_id
+   AND (wallet_type = 'CARD' OR balance + v_delta >= 0);
+IF NOT FOUND THEN
+    RAISE EXCEPTION '% 잔액이 부족합니다 (현재 %원, 필요 %원)', v_acc.name, v_balance, -v_delta
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'ck_account_balance';
+END IF;
+\end{Verbatim}
+
+\paragraph{QRY-40 지갑 잔액–원장 합계 대조} 반정규화한 \code{balance}가 원장과 같은지 감사 계정이 검사한다. 정상이면 0행이다.
+\begin{Verbatim}
+SELECT a.ledger_id, a.account_id, a.name, a.balance AS stored_balance,
+       COALESCE(SUM(CASE a.normal_side WHEN 'D' THEN l.debit - l.credit
+                                       ELSE l.credit - l.debit END), 0) AS ledger_balance
+FROM account a
+LEFT JOIN journal_line l ON l.account_id = a.account_id
+WHERE a.wallet_type IS NOT NULL
+  AND ($1::bigint IS NULL OR a.ledger_id = $1)
+GROUP BY a.account_id
+HAVING a.balance <> COALESCE(SUM(CASE a.normal_side WHEN 'D' THEN l.debit - l.credit
+                                                    ELSE l.credit - l.debit END), 0);
+\end{Verbatim}
+
+\paragraph{QRY-37·38 정기 거래 실행} 실행기가 둘 동시에 돌아도 같은 규칙은 한쪽만 잡고(\code{SKIP LOCKED}), 같은 날짜 전표는 UNIQUE로 한 번만 생긴다.
+\begin{Verbatim}
+SELECT recurring_id, ledger_id, entry_kind, wallet_account_id, category_account_id,
+       amount, next_run_date, description, created_by
+FROM recurring_rule
+WHERE recurring_id = $1 AND is_active AND next_run_date <= $2
+FOR UPDATE SKIP LOCKED;
+
+INSERT INTO journal_entry (ledger_id, entry_date, entry_kind, description, recurring_id, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT ON CONSTRAINT uq_entry_recurring DO NOTHING
+RETURNING entry_id;
+\end{Verbatim}
+
+\subsection{인덱스와 실행 계획}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{L{3.1cm} L{4.6cm} X}
+\toprule
+인덱스 & 테이블(컬럼) & 이유 \\
+\midrule
+IDX-01 \code{idx\_entry\_ledger\_date} & journal\_entry (ledger\_id, entry\_date DESC, entry\_id DESC) & 목록·집계는 거의 모두 ``가계부 + 기간''으로 시작(QRY-09, 25, 26, 29\textasciitilde32, 예산 트리거) \\
+IDX-02 \code{idx\_line\_account} & journal\_line (account\_id, entry\_id) & 계정별 원장: 지갑 내역, 재무상태, 잔액 대조(QRY-11, 34, 40) \\
+IDX-04 \code{idx\_entry\_tag\_tag} & entry\_tag (tag\_id, entry\_id) & PK의 역방향, 태그별 지출(QRY-33) \\
+IDX-05 \code{idx\_member\_user} & ledger\_member (user\_id, ledger\_id) & 모든 RLS 정책의 \code{my\_ledger\_ids()} \\
+IDX-06 \code{idx\_rr\_due} & recurring\_rule (next\_run\_date) WHERE is\_active & 실행할 정기 거래만(부분 인덱스) \\
+IDX-07 \code{idx\_account\_ledger} & account (ledger\_id, parent\_id) & 계정 트리(QRY-12) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+UNIQUE 제약이 만드는 인덱스(\code{uq\_line\_no}, \code{uq\_entry\_reverses}, \code{uq\_budget\_month}, \code{uq\_user\_email\_lower})도 전표–라인 조인, 취소 여부 확인, 예산 조회, 로그인에 쓰인다. 가맹점·메모 검색용 \code{pg\_trgm} GIN 인덱스도 검토했지만, 가계부·기간으로 먼저 좁히면 IDX-01만으로 1ms 미만이어서 만들지 않았다.
+
+\paragraph{측정 방법} \code{migrations/perf/seed\_perf.sql}로 데이터를 늘렸다(가계부 1,250개, 전표 216,088개, 분개 라인 432,176개, 185MB). 그다음 \code{tests/explain\_compare.py}로 앱이 보내는 SQL을 그대로 \code{EXPLAIN (ANALYZE, BUFFERS)} 했다. 인덱스 없는 경우는 트랜잭션 안에서 \code{DROP INDEX} $\rightarrow$ EXPLAIN $\rightarrow$ ROLLBACK으로 측정했다. 값은 5회 측정의 중앙값이다.
+
+\begin{Verbatim}
+CREATE INDEX idx_entry_ledger_date
+    ON journal_entry (ledger_id, entry_date DESC, entry_id DESC);
+
+-- QRY-31 월 비용 대분류 집계 (가계부 1, 2026-10)
+-- IDX-01 없음: Index Scan using uq_entry_ledger on journal_entry
+--              Execution Time: 4.25 ms, Buffers: 2,123
+-- IDX-01 있음: Index Only Scan using idx_entry_ledger_date on journal_entry
+--              Execution Time: 0.97 ms, Buffers: 1,267
+\end{Verbatim}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{X L{3.5cm} L{3.5cm}}
+\toprule
+질의 (가계부 1, 전표 약 2,680개) & IDX-01 없음 & IDX-01 있음 \\
+\midrule
+QRY-25 전표 목록 첫 페이지(최신순 20개) & Index Scan on uq\_entry\_ledger, 19.75ms, 15,262 buffers & Bitmap Index Scan on idx\_entry\_ledger\_date, 8.60ms, 14,379 buffers \\
+QRY-31 월 비용 대분류 집계 & Index Scan on uq\_entry\_ledger, 4.25ms & Index Only Scan on idx\_entry\_ledger\_date, 0.97ms \\
+QRY-26 키워드 'GS25' + 23개월 & 4.76ms, 2,062 buffers & Bitmap Index Scan, 2.04ms, 1,258 buffers \\
+\midrule
+보통 크기 가계부(전표 170개): QRY-25 / QRY-31 & 4.22ms / 2.79ms & 1.02ms / 0.23ms \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{RLS 전후} 같은 질의를 RLS가 없는 \code{moa\_audit}와 RLS가 붙은 \code{moa\_app}으로 비교했다. 정책의 \code{my\_ledger\_ids()}는 \code{hashed SubPlan}으로 한 번만 계산되고 인덱스 사용은 그대로였다. 추가 비용은 질의당 0.3\textasciitilde1.4ms다(가계부 1 목록 8.23 $\rightarrow$ 9.62ms, 월 집계 1.01 $\rightarrow$ 1.48ms).
+
+\paragraph{측정하면서 고친 것}
+\begin{itemize}
+  \item \code{random\_page\_cost} 기본값 4에서는 가계부 1 목록이 \code{journal\_line} 전체를 병렬 순차 스캔해 41ms가 걸렸다. SSD 값 1.1로 바꾸자(\code{0004\_tuning.sql}) 8.6ms가 됐다.
+  \item QRY-31은 RLS가 붙은 \code{moa\_app}에서 모든 가계부가 함께 쓰는 시스템 계정의 라인을 전부 훑고 RLS로 버리는 계획이 나와 54ms가 걸렸다. ``가계부·기간으로 먼저 좁힌 라인(MATERIALIZED CTE) $\rightarrow$ 계정과 묶기''로 바꿔 1.5ms가 됐다.
+\end{itemize}
+
+\subsection{SQL 인젝션 방지}
+\begin{itemize}
+  \item 모든 SQL은 psycopg 3의 \code{RawCursor}로 \code{\$1, \$2, \ldots} 자리표시자와 매개변수를 따로 보낸다. 같은 SQL이 반복되면 psycopg가 서버 측 Prepared Statement로 바꾼다. 사용자 입력을 SQL 문자열에 이어 붙이는 곳은 없다.
+  \item 검색 조건처럼 동적으로 붙이는 부분도 조건 \emph{구조}만 코드가 만들고, 값은 매개변수 번호로 넘긴다. LIKE 검색어의 \code{\%}, \code{\_}는 이스케이프한다.
+  \item 정렬처럼 매개변수로 넘길 수 없는 식별자는 화이트리스트에서 고른다. API는 FastAPI의 \code{Literal} 타입으로 먼저 검증해, 목록에 없는 값은 SQL을 실행하기 전에 422로 거부한다(TEST-29: \code{sort=amount;\%20DROP\%20TABLE\%20x} $\rightarrow$ 422).
+  \item 인젝션이 성공하더라도 피해 범위는 작다. \code{moa\_app}은 DDL과 원장 수정 권한이 없고, RLS 때문에 다른 가계부의 행은 보이지 않는다.
+\end{itemize}
+
+\begin{Verbatim}
+# src/db.py — 세션 사용자 설정도 매개변수로
+cur.execute("SELECT set_config('app.user_id', $1, true)", [str(user_id)])   # QRY-03
+
+# src/services/journal.py — 검색: 값은 p()가 $n 자리표시자로 바꾸고 params에 담는다
+inner = [f"e.entry_date BETWEEN {p(f.date_from)} AND {p(f.date_to)}"]
+if f.q:
+    inner.append("(coalesce(e.merchant, '') || ' ' || coalesce(e.description, ''))"
+                 f" ILIKE '%' || {p(_escape_like(f.q))} || '%' ESCAPE '\\'")
+order = SORTS[sort]          # 정렬은 화이트리스트 4개 중 하나 (API에서 Literal로 검증)
+\end{Verbatim}
+
+% =====================================================================
+\section{트랜잭션과 동시성}
+
+\subsection{트랜잭션 범위}
+API 요청 하나가 트랜잭션 하나다. 정기 거래 실행만 규칙마다 별도 트랜잭션을 쓴다. 모든 트랜잭션은 FUNC-03 \code{transaction()}으로 시작하며, 순서는 \code{BEGIN} $\rightarrow$ \code{set\_config('app.user\_id', \ldots, true)} $\rightarrow$ \code{SET LOCAL lock\_timeout = '3s'}이다.
+함수가 정상으로 끝나야 COMMIT하고 응답을 만든다. 그래서 201을 받은 전표는 반드시 저장된 것이다.
+
+\begin{Verbatim}
+-- 전표 기록 (FUNC-18): 헤더·라인·잔액·예산 검사·태그가 하나의 트랜잭션
+BEGIN;                                                  -- READ COMMITTED
+SELECT set_config('app.user_id', '3', true);            -- QRY-03 (RLS 기준 사용자)
+SET LOCAL lock_timeout = '3s';
+SELECT ... FROM account WHERE account_id = ANY($1);     -- QRY-14 계정 확인 (RLS)
+INSERT INTO journal_entry (...) VALUES (...) RETURNING entry_id;          -- QRY-15
+INSERT INTO journal_line (...) SELECT ... FROM unnest(...);               -- QRY-16
+   -- AFTER ROW 트리거: 지갑 행 조건부 UPDATE(행 잠금), 엄격 예산 행 FOR UPDATE
+INSERT INTO tag ... ON CONFLICT ...; INSERT INTO entry_tag ...;           -- QRY-19, 20
+SELECT account_id, name, balance FROM account WHERE ...;                  -- QRY-17
+COMMIT;            -- 지연 트리거가 차변 = 대변, 라인 2개 이상, 분개 형식 검사
+\end{Verbatim}
+
+\begin{small}
+\begin{xltabular}{\linewidth}{L{3.3cm} L{3.2cm} L{3.8cm} X}
+\toprule
+작업 & 트랜잭션 범위 & 격리 수준·잠금 & 이유 \\
+\midrule
+\endfirsthead
+\toprule
+작업 & 트랜잭션 범위 & 격리 수준·잠금 & 이유 \\
+\midrule
+\endhead
+가계부 생성 (FUNC-05) & QRY-05 (함수 안 INSERT 3개) & READ COMMITTED & 소유자·자본 계정 없는 가계부 방지 \\
+지갑 등록 + 기초 잔액 (FUNC-10) & QRY-10, 14\textasciitilde16 & READ COMMITTED & 계정과 OPENING 전표를 함께 \\
+전표 기록 (FUNC-18) & QRY-14\textasciitilde17, 19, 20 $\rightarrow$ COMMIT(지연 검사) & READ COMMITTED 필수 + 지갑 행 조건부 UPDATE + 엄격 예산 행 FOR UPDATE & 원자성, 잔액 0 미만 방지, 예산 초과 방지, 차대 균형 \\
+중복 요청 & QRY-15 실패(23505) $\rightarrow$ 새 트랜잭션에서 QRY-18 & UNIQUE(request\_id) & 버튼 연타·재전송에도 한 번 \\
+전표 취소·수정 (FUNC-20, 21) & QRY-21\textasciitilde23 (+ 15, 16) & READ COMMITTED + UNIQUE(reverses\_entry\_id) & 원 전표당 역분개 1개, 갱신 손실 방지 \\
+예산 설정·복사 (FUNC-24, 25) & QRY-27 / 28 (단일 문) & \code{INSERT \ldots ON CONFLICT} & 같은 달·계정 예산 1개 \\
+정기 전표 생성 (FUNC-32) & 규칙마다 QRY-37, 38, 16, 39 & FOR UPDATE SKIP LOCKED + UNIQUE(recurring\_id, entry\_date) & 실행기 중복에도 한 번. 한 규칙 실패가 다른 규칙을 막지 않음 \\
+검색 (FUNC-23) & QRY-25, 26 & REPEATABLE READ READ ONLY & 목록과 ``총 N개''가 같은 스냅샷 \\
+보고서 (FUNC-34) & QRY-30\textasciitilde34 & REPEATABLE READ READ ONLY, statement\_timeout 5s & 다섯 표가 같은 시점 \\
+정합성 점검 (FUNC-33) & QRY-40\textasciitilde42 & moa\_audit, REPEATABLE READ READ ONLY & 점검 중 들어온 전표로 인한 오탐 방지 \\
+\bottomrule
+\end{xltabular}
+\end{small}
+
+\subsection{격리 수준}
+\paragraph{쓰기: READ COMMITTED} 지출 기록은 READ COMMITTED로 고정했다. 엄격 예산 검사는 ``예산 행 잠금 $\rightarrow$ 그 달 사용액 합계''다.
+\begin{itemize}
+  \item READ COMMITTED는 문장마다 새 스냅샷을 쓴다. 그래서 잠금을 얻은 뒤의 합계 문장이 먼저 커밋된 지출을 본다.
+  \item REPEATABLE READ에서는 스냅샷이 트랜잭션 첫 문장에서 고정된다. 잠금을 기다린 뒤에도 상대 지출을 보지 못해, 서로 다른 지갑으로 결제하면 둘 다 통과했다. 설계 단계 실험에서 사용액 1,410,000 / 한도 1,400,000을 재현했다.
+  \item 그래서 트리거에 \code{current\_setting('transaction\_isolation')} 가드를 넣었다. 앱 설정 실수로 격리 수준이 바뀌어도 초과가 생기지 않고 500 \code{ISOLATION\_GUARD}로 거부한다(TEST-08).
+  \item SERIALIZABLE도 이 경우를 막지만, 직렬화 실패(40001) 때마다 재시도 로직이 필요하다. 경합 지점이 지갑 행과 예산 행으로 분명해서 명시적 잠금을 택했다.
+\end{itemize}
+\paragraph{읽기: REPEATABLE READ READ ONLY} 검색 목록과 건수, 보고서의 다섯 표, 정합성 점검의 세 질의는 서로 맞아야 한다. 그래서 한 스냅샷에서 읽는다. 읽기 전용이라 직렬화 실패가 없다.
+
+\subsection{갱신 손실 방지}
+\begin{itemize}
+  \item \textbf{지갑 잔액:} ``SELECT로 잔액 읽기 $\rightarrow$ 앱에서 비교 $\rightarrow$ UPDATE''로 하면 두 요청이 모두 10,000원을 읽어 갱신 손실이 생긴다. 조건부 UPDATE 한 문장(\code{SET balance = balance + delta WHERE \ldots{} balance + delta >= 0})이 행 잠금과 함께 읽기·비교·쓰기를 처리한다. 기다린 쪽은 최신 행으로 WHERE를 다시 평가한다(그림~\ref{fig:sequence}).
+  \item \textbf{엄격 예산:} 사용액은 여러 라인의 합계라 조건부 UPDATE 하나로 막을 수 없다. 그래서 예산 행을 \code{SELECT \ldots{} FOR UPDATE}로 잠가 ``합계 $\rightarrow$ 판단 $\rightarrow$ 저장'' 구간을 직렬화한다. 트리거는 SECURITY DEFINER라 EDITOR가 예산 UPDATE 권한이 없어도 잠글 수 있다.
+  \item \textbf{전표 동시 수정:} 원 전표를 고치지 않고 역분개를 넣는다. \code{UNIQUE(reverses\_entry\_id)}가 경합을 판정하므로 두 사람이 동시에 고치면 나중 사람은 23505 $\rightarrow$ 409 \code{ALREADY\_AMENDED}를 받고 최신 내용을 다시 본다. 낙관적 잠금(version 컬럼) 없이도 갱신 손실이 없다.
+  \item \textbf{중복 요청:} 화면은 전표 입력 창을 열 때 UUID를 만들어 \code{Idempotency-Key}로 보낸다. \code{UNIQUE(request\_id)} 때문에 연타·재전송은 기존 전표를 200으로 돌려준다.
+\end{itemize}
+
+\subsection{교착 상태 처리}
+\begin{itemize}
+  \item \textbf{예방(전역 잠금 순서):} ① 지갑 계정 행(account\_id 오름차순) $\rightarrow$ ② 엄격 예산 행(budget\_id 오름차순). 분개 라인은 항상 한 INSERT 문으로 넣고, 앱이 라인 배열을 ``지갑(account\_id 순) $\rightarrow$ 수익·비용'' 순서로 정렬한다(FUNC-17). AFTER ROW 트리거는 행 순서대로 실행되므로 이 순서가 그대로 잠금 순서다. 예산 잠금도 \code{ORDER BY budget\_id \ldots{} FOR UPDATE}다.
+  \item \textbf{검증:} 통장 $\rightarrow$ 카드와 카드 $\rightarrow$ 통장 이체 40쌍(80건)을 동시에 보냈다. 80건 모두 201이었고 \code{deadlock\_detected}(40P01)는 0건이었다(TEST-23).
+  \item \textbf{발생 시 처리:} 그래도 40P01, 40001, \code{lock\_timeout} 3초 초과(55P03)가 나면 트랜잭션은 이미 롤백된 상태다. 이때 503 \code{BUSY}와 \code{Retry-After: 1}로 응답한다. 다시 보낼 때 같은 \code{Idempotency-Key}를 쓰므로 이중 저장이 없다.
+\end{itemize}
+
+\subsection{실패 시 롤백}
+\begin{itemize}
+  \item \code{transaction()}은 psycopg의 \code{conn.transaction()} 블록이다. 블록 안에서 예외가 나면 ROLLBACK을 보내고, FUNC-37이 SQLSTATE와 제약 이름을 HTTP 상태로 바꾼다. 예: 23514 + \code{ck\_account\_balance} $\rightarrow$ 409, 42501 $\rightarrow$ 403.
+  \item 차대 검사는 지연 트리거라 COMMIT 순간에 실패할 수 있다. 이 경우에도 라인 INSERT 때 트리거가 바꾼 잔액까지 함께 롤백된다(TEST-10).
+  \item 서버 프로세스가 강제 종료되면 ROLLBACK을 보낼 기회가 없다. 하지만 TCP 연결이 끊기면 PostgreSQL이 미완료 트랜잭션을 abort한다. DB 쪽에서 연결이 끊긴 경우에도 같다. 앱은 503 \code{DB\_UNAVAILABLE}로 응답하고, 연결 풀은 끊긴 연결을 버린다(TEST-11).
+  \item 결과적으로 어떤 경우에도 헤더·라인·잔액·태그 중 일부만 남는 전표는 없다. 롤백된 INSERT도 IDENTITY 번호는 쓰므로 전표 번호가 건너뛸 수 있다.
+\end{itemize}
+
+% =====================================================================
+\section{테스트 결과}
+
+\subsection{테스트 명세와 결과}
+명세서 Test 시트의 30개 테스트를 요약했다. 검증 환경은 PostgreSQL 16.15, 시드 직후 DB다(2026-12-16). 자동화 도구로 \code{tests/demo\_run.py}(시연 리허설), \code{tests/run\_concurrent.py}(실서버 동시 요청), pytest 72개(모두 통과)를 썼다.
+권한·제약 위반 시도에는 \code{tests/sql/violations\_*.sql}을 썼다. 30개 모두 통과했다.
+
+\begin{footnotesize}
+\begin{xltabular}{\linewidth}{l l L{3.0cm} X X c}
+\toprule
+ID & 요구사항 & 입력·상황 & 기대 결과 & 실제 결과 & 통과 \\
+\midrule
+\endfirsthead
+\toprule
+ID & 요구사항 & 입력·상황 & 기대 결과 & 실제 결과 & 통과 \\
+\midrule
+\endhead
+TEST-01 & REQ-01, 17 & 가입 후 해시 형식, moa\_app의 해시 조회 & 201, \code{\$argon2id\$}로 시작, moa\_app은 permission denied & 201, \code{\$argon2id\$v=19\$\ldots}, permission denied & O \\
+TEST-02 & REQ-01, 18 & 대소문자만 다른 이메일로 가입 & 409 EMAIL\_TAKEN, 행 수 그대로 & 409 EMAIL\_TAKEN, 행 수 그대로 & O \\
+TEST-03 & REQ-02, 03 & 가계부 생성, 기초 잔액 지갑 등록 & OWNER 1행, 기초 순자산 계정, OPENING 전표 & 가계부 201, 지갑 4개 201, OPENING 전표 3개(잔액 0인 카드는 없음) & O \\
+TEST-04 & REQ-04, 09 & SC-02 지출·수입·분할 4건, 예산 & 201 ×4, 분할 전표 라인 3개, 생활·쇼핑 WARN & 201 ×4(\#2684\textasciitilde2687), 라인 3개, 484,900/600,000(80.8\%) WARN & O \\
+TEST-05 & REQ-05 & 카드 대금 이체 & 통장 감소·카드 부채 감소, 순자산·손익 그대로 & 통장 18,535,420 $\rightarrow$ 14,033,420, 카드 5,726,200 $\rightarrow$ 1,224,200, 순자산 그대로 & O \\
+TEST-06 & REQ-14 & [동시] 잔액 10,000에 7,000 ×2 & 201 1건, 409 INSUFFICIENT\_BALANCE 1건, 잔액 3,000 & 201 1건(잔액 3,000), 409 1건, 전표 +1 & O \\
+TEST-07 & REQ-10 & [동시] 엄격 예산 잔여 20,000에 15,000 ×2(다른 지갑) & 201 1건, 409 BUDGET\_EXCEEDED 1건 & 201(95,000/100,000), 409 ``사용 110000원 > 한도 100000원'' & O \\
+TEST-08 & REQ-10 & REPEATABLE READ로 지출 기록 & 500 ISOLATION\_GUARD, 변화 없음 & 500 ISOLATION\_GUARD, 변화 없음 & O \\
+TEST-09 & REQ-15 & [롤백] 마지막 단계 태그 CHECK 위반 & 422 INVALID\_TAG, 앞 태그·헤더·라인·잔액 롤백 & 422 INVALID\_TAG(ck\_tag\_name), 모두 롤백 & O \\
+TEST-10 & REQ-15, 04 & [롤백] 차변 $\neq$ 대변(장애 주입) & COMMIT 시 422 UNBALANCED\_ENTRY, 잔액 그대로 & 422 ``차변 합계(7000)와 대변 합계(8000)가 다릅니다'', 그대로 & O \\
+TEST-11 & REQ-15 & [롤백] 서버 예외, kill -9, DB 연결 끊김 & 500 / 응답 없음 / 503, 모두 변화 없음 & 500 FAULT\_INJECTED, kill 후 moa\_app 세션 0, 503 DB\_UNAVAILABLE. 잔액·전표 수(2,667) 그대로 & O \\
+TEST-12 & REQ-06 & [동시] 같은 전표 동시 수정 & 201 1건, 409 ALREADY\_AMENDED 1건 & 201 1건, 409 1건, reversed\_by 1개 & O \\
+TEST-13 & REQ-06 & 취소 두 번, 비대칭 역분개 직접 입력 & 201 후 409 NOT\_EDITABLE, 직접 입력은 COMMIT 시 거부 & 201(통장 $-$45,000), 409 NOT\_EDITABLE & O \\
+TEST-14 & REQ-06, 22 & [중복] 같은 Idempotency-Key 동시 전송 & 전표 1개, 201 + 200(replayed) & 3번 동시: 201 1 + 200 2, 전표 1개 & O \\
+TEST-15 & REQ-16 & [RLS] VIEWER의 전표 INSERT, 작성자 위조 & 403, psql도 RLS 거부 & 403, psql ``new row violates row-level security policy'' & O \\
+TEST-16 & REQ-16 & [RLS] 비구성원 조회, 세션 사용자 없이 조회 & 403, psql은 0행 & 403 NOT\_A\_MEMBER, psql 0행 / 0행 & O \\
+TEST-17 & REQ-16 & [RLS] EDITOR의 지갑·구성원·예산 변경, 일반 사용자의 시스템 계정 추가 & 모두 403, ADMIN은 201 & 모두 403 & O \\
+TEST-18 & REQ-17, 04 & moa\_app의 balance 수정·원장 수정·DDL, owner의 원장 수정 & permission denied, owner는 append-only 트리거가 거부 & 4건 permission denied, owner ``원장은 수정·삭제할 수 없습니다'' & O \\
+TEST-19 & REQ-18 & 분개 규칙 위반 직접 입력 & 다른 가계부 계정, ck\_line\_amount, 자본 계정 오용, 형식 불일치 거부 & 4건 모두 기대한 메시지로 거부, API 422 & O \\
+TEST-20 & REQ-18, 08 & 예산·계정 규칙 위반 직접 입력 & uq\_budget\_month, 소분류 예산, fk\_budget\_account, 3단계 계정 거부 & 모두 거부, API 422 & O \\
+TEST-21 & REQ-08 & [동시] 예산 복사 2회 & 둘 다 200, 중복 없음 & 200 ×2(3 / 0), 중복 없음 & O \\
+TEST-22 & REQ-12 & [동시] 정기 거래 실행기 2개 + 재실행 & 전표 정확히 한 번, 재실행 0 & 2 / 0 생성, 재실행 0, 통장 +7,000,000 & O \\
+TEST-23 & REQ-05, 14 & [동시] 반대 방향 이체 40쌍 & 80건 201, 교착 0 & 80건 201, 40P01·503 0건 & O \\
+TEST-24 & REQ-20 & [성능] 전표 목록 인덱스 전후 & 인덱스 사용, 10ms 미만 & 19.75 $\rightarrow$ 8.60ms & O \\
+TEST-25 & REQ-20 & [성능] 월 비용 집계 인덱스 전후 & 인덱스 사용, 10ms 미만 & 4.25 $\rightarrow$ 0.97ms & O \\
+TEST-26 & REQ-20, 16 & [성능] RLS 전후 & 인덱스 그대로, 차이 1ms 수준 & 8.23 $\rightarrow$ 9.62ms, 1.01 $\rightarrow$ 1.48ms & O \\
+TEST-27 & REQ-07, 11, 19 & 검색 페이지 일관성, 보고서 검산 & 페이지 합 = 총 건수, 분류 합 = 월 비용 = 구성원 합 & 477건 = 24페이지 합, 5,542,330원 일치, 순자산 일치 & O \\
+TEST-28 & REQ-13, 19, 21 & 빈 DB 재현, 점검, 잔액 변조 탐지 & 처음 0건, 변조 후 1건(+5,000) & 처음 0 · 0 · 0, 변조 후 현금 지갑 diff +5,000 & O \\
+TEST-29 & REQ-22, 17 & 입력 검증, 인젝션 시도(sort) & 401 / 422, SQL 실행 안 됨 & 401 / 422(sort·size) / 422 ×3, DB 변화 없음 & O \\
+TEST-30 & REQ-01, 22 & 쿠키 속성, 변조 쿠키, 로그아웃 & HttpOnly·SameSite, 변조 401, 로그아웃 후 401 & 기대대로. 복사해 둔 쿠키는 만료 전까지 유효(한계) & O \\
+\bottomrule
+\end{xltabular}
+\end{footnotesize}
+
+\subsection{시연 상황별 결과}
+시연은 \code{docker compose down -v \&\& docker compose up -d}로 만든 시드 직후 DB에서 진행했다. 동시성·장애 주입은 테스트 모드(\code{MOA\_TEST\_MODE=1})로 띄운 서버에서 보였다.
+
+\paragraph{정상 실행과 결과 검증}
+서준·지민이 지출·수입·분할 전표 4건을 기록했다(그림~\ref{fig:demo-normal}). 분할 전표 \#2684의 분개 표에서 차변 합 62,000 = 대변 합 62,000임을 확인했다. 예산 화면의 생활·쇼핑 사용액 484,900원(80.8\%, WARN)은 저장값이 아니라 원장에서 계산한 값이다.
+관리자 화면의 정합성 점검으로도 검증했다. 결과는 ``잔액 불일치 0 · 불균형 전표 0 · 시산표 차이 0''이었다. 이어서 테스트 DB에서 잔액을 5,000원 변조하자 현금 지갑 diff +5,000을 바로 찾아냈다(TEST-28).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.49\linewidth]{demo/images/demo_entry.png}\hfill
+  \includegraphics[width=0.49\linewidth]{demo/images/demo_budget.png}
+  \caption{정상 실행: 분할 전표의 분개(왼쪽), 원장으로 계산한 예산 집행 현황(오른쪽)}
+  \label{fig:demo-normal}
+\end{figure}
+
+\paragraph{동시 트랜잭션}
+\code{tests/run\_concurrent.py}로 실서버(테스트 모드)에 동시 요청을 보냈다. 스크립트는 매번 새 가계부를 만들고, 두 사용자 세션의 httpx 클라이언트가 \code{threading.Barrier} 뒤에서 동시에 요청한다.
+\begin{Verbatim}
+$ MOA_URL=http://localhost:8001 uv run python tests/run_concurrent.py cash
+  지민: 201 {'entry_id': 2696, 'warnings': [], 'balances': {'현금': 3000}}
+  서준: 409 {'error': 'INSUFFICIENT_BALANCE', 'message': '현금 잔액이 부족합니다 (현재 3000원, 필요 7000원)'}
+  OK 한 건 201, 다른 건 409   OK 현금 잔액 3,000   OK 전표는 1개만 늘어남
+$ ... run_concurrent.py strict
+  지민 (커밋 전 1초 멈춤): 201 {'entry_id': 2701, 'warnings': ['문화·여가 95,000 / 100,000원 (95.0%)']}
+  서준: 409 {'error': 'BUDGET_EXCEEDED', 'message': '엄격 예산 초과: 문화·여가 (사용 110000원 > 한도 100000원)'}
+$ ... run_concurrent.py double-submit
+  1번째 클릭: 201 {'entry_id': 2704}   2·3번째 클릭: 200 {'entry_id': 2704, 'replayed': True}
+$ ... run_concurrent.py cross-transfer
+  응답 코드: {201: 80}   OK 80건 모두 201 (교착 40P01·503 없음)
+\end{Verbatim}
+화면에서도 같은 전표 \#2683을 취소한 뒤 다시 [취소]를 보내면 409 \code{NOT\_EDITABLE}이 나는 것을 보였다(그림~\ref{fig:demo-cancel}). 원 전표는 지워지지 않고 ``취소됨(역분개 \#2687)''으로 남는다.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{demo/images/demo_cancel.png}
+  \caption{전표 취소: 원 전표는 그대로 두고 역분개 전표로 정정}
+  \label{fig:demo-cancel}
+\end{figure}
+
+\paragraph{잘못된 입력}
+조회자 하늘의 화면에는 [+ 지출] 버튼이 없다. 그래서 개발자 도구에서 \code{fetch}로 지출 API를 직접 호출했다. 응답은 403 \code{FORBIDDEN}이고, 본문에는 DB의 RLS 메시지 \code{new row violates row-level security policy for table "journal\_entry"}가 담겨 있었다(그림~\ref{fig:demo-rls}). 앱 코드가 아니라 DB가 막은 것이다.
+같은 위반을 \code{moa\_app} 계정의 psql로 직접 실행해도 모두 거부됐다(\code{tests/sql/violations\_ledger.sql}). 위반 내용은 다른 가계부 계정으로 분개, 차변·대변 동시 입력, 잔액 직접 UPDATE, 원장 DELETE다.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{demo/images/demo_rls.png}
+  \caption{잘못된 입력: 조회자의 직접 API 호출을 RLS가 거부}
+  \label{fig:demo-rls}
+\end{figure}
+
+\paragraph{실행 중 중단(롤백)}
+통장 32,000원 지출에 태그 ``집꾸미기'', ``이사 준비''를 붙여 저장했다. 둘째 태그의 공백 때문에 마지막 단계(태그 INSERT)에서 \code{ck\_tag\_name} 위반이 나고 422 \code{INVALID\_TAG}가 됐다(그림~\ref{fig:demo-rollback}). 창을 닫고 확인하니 다음 상태였다.
+\begin{itemize}
+  \item 통장 잔액 14,033,420원 그대로
+  \item 전표 수 그대로
+  \item 먼저 만들어진 태그 ``집꾸미기''도 없음
+\end{itemize}
+앞 단계의 헤더·라인·잔액 변경까지 한 트랜잭션으로 롤백된 것이다.
+테스트 모드에서는 다른 중단 상황도 재현했다.
+\begin{itemize}
+  \item 차변 $\neq$ 대변 전표: COMMIT 시 거부된다.
+  \item 라인 INSERT 뒤 30초 대기 중 uvicorn \code{kill -9}: 대기 중에는 \code{pg\_stat\_activity}에 \code{idle in transaction}으로 보였다. kill 뒤에는 세션이 사라지고 카드 잔액·전표 수는 그대로였다.
+  \item 같은 대기 중 \code{pg\_terminate\_backend}: 503이 나고 변화가 없었다.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{demo/images/demo_rollback.png}
+  \caption{실행 중 중단: 마지막 단계의 CHECK 위반으로 전체 롤백}
+  \label{fig:demo-rollback}
+\end{figure}
+
+% =====================================================================
+\section{결론}
+복식부기 원장을 택하자 ``차변 = 대변'', ``잔액 = 원장 합계'' 같은 불변식이 생겼고, 이를 DB가 직접 검사할 수 있었다. 잔액 음수, 예산 초과, 중복 반영, 권한 우회라는 네 가지 문제를 각각 다음 방법으로 막았다.
+\begin{itemize}
+  \item 잔액 음수: 조건부 UPDATE
+  \item 예산 초과: 예산 행 잠금 + READ COMMITTED 가드
+  \item 중복 반영: UNIQUE 제약
+  \item 권한 우회: RLS와 최소 권한 계정
+\end{itemize}
+실서버 동시 요청과 장애 주입으로 이를 확인했다.
+
+\paragraph{한계}
+\begin{itemize}
+  \item 세션은 서버에 상태가 없는 서명 쿠키다. 그래서 로그아웃 전에 복사해 둔 쿠키는 만료(7일)까지 유효하다(TEST-30).
+  \item \code{app.user\_id}는 응용 서버가 로그인 확인 후 설정한다. RLS는 앱 코드의 권한 누락은 막지만, 응용 서버 자체가 탈취되면 막지 못한다.
+  \item 잠금 대기 초과나 교착 시 503을 돌려줄 뿐, 서버가 자동으로 재시도하지는 않는다. 사용자가 다시 저장해야 한다(같은 키라 중복은 없음).
+  \item 결산·마감, 발생주의, 다중 통화, 구성원 간 정산은 범위에서 제외했다. 과거 날짜 전표를 수정해도 ``마감된 달''이라는 개념이 없다.
+  \item 성능은 분개 라인 43만 행에서 확인했다. 그보다 훨씬 큰 원장에서는 월별 집계 테이블이나 파티셔닝이 필요할 수 있다.
+\end{itemize}
+
+\paragraph{개선할 점}
+\begin{itemize}
+  \item 서버 측 세션 테이블(\code{user\_session}: 세션 id, user\_id, 만료, 폐기 여부)로 바꿔 로그아웃 즉시 세션을 무효화한다.
+  \item 503 \code{BUSY}에 대해 같은 \code{Idempotency-Key}로 한 번 자동 재시도하는 기능을 화면에 넣는다.
+  \item 구성원별 미수금·미지급금 계정을 추가해 같은 원장 구조 안에서 구성원 간 정산을 지원한다.
+  \item \code{journal\_entry}를 연도별로 파티셔닝하고 월별 손익 요약을 미리 집계해 대용량 보고서 성능을 높인다.
+\end{itemize}
+
+% =====================================================================
+\appendix
+\section{저장소와 시연 동영상}
+\begin{itemize}
+  \item 저장소: \url{https://github.com/dudco/moa}
+  \item 시연 동영상(파일로 첨부, 약 10분 34초): 저장소의 \code{docs/demo/videos/moa-demo-full.mp4}\\
+    \url{https://github.com/dudco/moa/blob/main/docs/demo/videos/moa-demo-full.mp4}
+  \item 단계별 시연 클립 8개: 저장소의 \code{docs/demo/videos/}
+\end{itemize}
+
+\end{document}
