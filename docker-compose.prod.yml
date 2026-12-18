@@ -1,5 +1,5 @@
 # 서버 실행: DB는 서버에 직접 설치한 PostgreSQL을 쓴다 (DB 컨테이너 없음)
-#   1) cp .env.prod.example .env.prod  → 값 수정
+#   1) cp .env.example .env.prod  → 빈 값 채우기 (MOA_DB_URL, MOA_SECRET_KEY, MOA_ENV=prod, MOA_APP_PORT)
 #   2) set -a; . ./.env.prod; set +a; bash tools/init_server_db.sh   (DB 처음 한 번)
 #   3) docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 # network_mode: host 라서 컨테이너의 localhost = 서버 자신 (pg_hba 수정 불필요, 포트 매핑 없음)

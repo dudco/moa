@@ -11,7 +11,7 @@
 | `migrations/0002_schema.sql` | `-v schema=…` 으로 설치할 스키마 지정(기본 `public`). 보안 함수의 `search_path`도 그 스키마로 |
 | `tools/init_server_db.sh` | DB가 없으면 새 DB(public)에, **있으면 그 DB에 스키마 `MOA_DB_SCHEMA`(기본 moa)를 만들어** 설치. 계정 4개 → 0002 → 0003 시연 데이터(`MOA_SEED=1`) → 튜닝. `moa_owner`나 같은 이름 스키마가 이미 있으면 멈춘다 |
 | `docker-compose.prod.yml` | 앱만. `network_mode: host`라 컨테이너의 localhost = 서버 (pg_hba 수정 불필요) |
-| `.env.prod.example` | 서버용 환경변수 예시 (`.env.prod`는 git 제외) |
+| `.env.example` | 환경변수 예시 (로컬·서버 공용, `cp .env.example .env.prod` 후 채움. `.env.prod`는 git 제외) |
 | `src/config.py`, `src/main.py` | `MOA_COOKIE_SECURE`: 세션 쿠키 Secure 여부. 기본은 prod 켬. HTTPS 없이 `http://서버:62149`로 접속하면 0 |
 
 ## 계정 하나 방식 (dudco)
@@ -36,7 +36,7 @@
 git clone https://github.com/dudco/moa.git && cd moa
 
 # 1) 환경변수: MOA_DB_URL 의 비밀번호, MOA_SECRET_KEY 를 채운다
-cp .env.prod.example .env.prod && vi .env.prod
+cp .env.example .env.prod && vi .env.prod   # MOA_ENV=prod, MOA_APP_PORT=62149 로
 
 # 2) MOA 설치 (한 번만): dudco DB에 스키마 moa + 시연 데이터. psql 클라이언트(16)가 있어야 한다
 set -a; . ./.env.prod; set +a

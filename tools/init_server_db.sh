@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 서버에 직접 설치한 PostgreSQL(16 이상)에 MOA를 설치한다. 한 번만 실행.
 #
-#   set -a; . ./.env.prod; set +a        # 비밀번호·DB 이름 읽기
+#   set -a; . ./.env.prod; set +a        # 비밀번호·DB 이름 읽기 (.env.example 을 복사해 채운 파일)
 #   bash tools/init_server_db.sh
 #
 # 방식 3가지
